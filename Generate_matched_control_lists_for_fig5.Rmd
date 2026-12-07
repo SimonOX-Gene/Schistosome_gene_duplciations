@@ -1,0 +1,566 @@
+---
+title: "Markdown_Coexpression_Seurat"
+author: "Simon Kershenbaum"
+date: "2026-03-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+
+```{r}
+library(plyr)   # for mapvalues (or use dplyr::recode)
+library(Matrix)
+library(dplyr)
+library(Seurat)
+library(ggplot2)
+library(tidyr)
+library(patchwork)
+library(ggpubr)
+
+library(SingleCellExperiment)
+library(viridis)
+
+
+```
+# This just prepares the main miracidia seurat object - only run once
+
+```{r, echo=FALSE}
+
+#merged<- readRDS("merged_preintegration.rds")
+
+#merged<- RunPCA(merged, npcs = 75) # just rerunning this so I can use 55 pcs
+
+#merged <- FindNeighbors(merged, dims = 1:55) # The PCs and resolution are the same as described in the paper
+#merged <- FindClusters(merged, resolution = 1) 
+#merged <- RunUMAP(merged, dims = 1:55)
+
+#DimPlot(merged, reduction = "umap", label = TRUE)
+#DimPlot(merged, reduction = "umap", group.by = "sample") + ggtitle("UMAP coloured by sample")
+
+# Now I need to integrate the data - because there is clearly a batch effect (and they also integrated in the paper)
+
+#merged <- IntegrateLayers(object = merged, method = CCAIntegration, orig.reduction = "pca", new.reduction = "integrated.cca",
+#    verbose = FALSE)
+
+## re-join layers after integration
+#merged[["RNA"]] <- JoinLayers(merged[["RNA"]])
+
+#merged <- FindNeighbors(merged, reduction = "integrated.cca", dims = 1:55)
+#merged <- FindClusters(merged, resolution = 1)
+
+#merged <- FindNeighbors(merged, reduction = "integrated.cca", dims = 1:55)
+
+#merged <- RunUMAP(merged, dims = 1:55, reduction = "integrated.cca")
+
+#DimPlot(merged, reduction = "umap", label = TRUE)
+#DimPlot(merged, reduction = "umap", group.by = "sample") + ggtitle("UMAP coloured by sample")
+
+# Now save the integrated seurat object.
+#saveRDS(merged, file = "merged_integrated.rds")
+
+###
+
+### Now get the markers
+
+#merged<- readRDS("merged_integrated.rds") # just make sure its saved correctly
+
+#merged.joined <- JoinLayers(merged)
+
+#UMAP_plot<-DimPlot(merged.joined, reduction = "umap", label = TRUE)
+
+
+#ggsave("UMAP_plot.png",
+#       UMAP_plot, 
+#       dpi = 300, width = 8, height = 8)
+
+#merged.markers <- FindAllMarkers(merged.joined, only.pos = TRUE)
+
+#write.csv(merged.markers, "merged.markers.csv")
+
+```
+
+```{r}
+
+merged<- readRDS("merged_integrated.rds")
+
+inparalogues<- read.csv("Inparalogues_Andres_List.csv", header = F) %>%
+mutate(gene = sub("_", "-", V3))
+
+smansoni_srod_inparalogues<- read.csv("Mansoni_Rodhaini_Andres_List.csv", header = F) %>%
+mutate(gene = sub("_", "-", V3))
+
+non_duplicated<- read.csv("Non_duplicated_genes_as_control.csv", header =T) %>%
+mutate(gene = sub("_", "-", Gene_ID))
+
+ancient_paralogues<- read.csv("Ancient_Paralogues_Andres_List.csv", header =F) %>%
+mutate(gene = sub("_", "-", V3))%>%
+dplyr::select(-V4)
+
+inparalogues_genes<- inparalogues$gene
+smansoni_srod_inparalogues_genes<- smansoni_srod_inparalogues$gene
+
+non_duplicated_genes<- non_duplicated$gene
+
+ancient_paralogues_genes<- ancient_paralogues$gene
+
+```
+
+```{r}
+# Get the raw count matrix
+
+merged.joined <- JoinLayers(merged)
+
+rm(merged)
+
+mat <- GetAssayData(merged.joined, layer = "counts")
+
+# For each gene, count how many cells have >0 expression
+n_cells_pos <- Matrix::rowSums(mat > 0)
+
+# Make a data.frame
+gene_df <- data.frame(
+  gene = names(n_cells_pos),
+  n_cells_pos = as.numeric(n_cells_pos),
+  stringsAsFactors = FALSE
+)
+
+```
+
+```{r}
+
+get_random_matched<- function(goi = inparalogues_genes,
+                              gene_df = gene_df,
+                              approved_set = non_duplicated_genes){
+
+set.seed(42)  # for reproducibility
+
+# Inputs:
+# gene_df: data.frame with columns gene, n_cells_pos
+# inparalogues_genes: vector of inparalogues
+# non_duplicated_genes: vector of genes allowed to be chosen as random matches
+
+# Subset the genes of interest (GOI)
+goi_df <- gene_df %>% 
+  filter(gene %in% goi)
+
+# Restrict the background pool
+bg_df <- gene_df %>% 
+  filter(
+    gene %in% approved_set,    # only from allowed list
+  )
+
+# Helper: pick one random match within ±1%
+pick_random_match <- function(value, pool, tol = 0.01) {
+  lower <- value * (1 - tol)
+  upper <- value * (1 + tol)
+  candidates <- pool %>%
+    filter(n_cells_pos >= lower, n_cells_pos <= upper)
+  if (nrow(candidates) == 0) return(NA_character_) # if there are no matches give NA
+  sample(candidates$gene, 1) # take a random match for each gene
+}
+
+# Apply for each inparalogue
+matches <- goi_df %>%
+  rowwise() %>%
+  mutate(
+    matched_gene = pick_random_match(n_cells_pos, bg_df),
+    matched_n_cells_pos = gene_df$n_cells_pos[match(matched_gene, gene_df$gene)]
+  ) %>%
+  ungroup()
+
+random_matched_expression_set <- matches$matched_gene
+# get name for saving
+name <- deparse(substitute(goi))
+
+assign(paste0("random_matched_", name),
+       random_matched_expression_set,
+       envir = .GlobalEnv)
+
+
+}
+
+
+```
+
+```{r}
+get_random_matched(goi = inparalogues_genes,
+                              gene_df = gene_df,
+                              approved_set = non_duplicated_genes)
+
+get_random_matched(goi = smansoni_srod_inparalogues_genes,
+                              gene_df = gene_df,
+                              approved_set = non_duplicated_genes)
+
+get_random_matched(goi = ancient_paralogues_genes,
+                              gene_df = gene_df,
+                              approved_set = non_duplicated_genes)
+
+length(random_matched_ancient_paralogues_genes)
+length(random_matched_inparalogues_genes)
+length(random_matched_smansoni_srod_inparalogues_genes)
+
+
+
+```
+```{r}
+
+# Need these libraries:
+#library(Seurat)
+#library(dplyr)
+#library(tibble)
+
+# 1) coexpression_summary: robust version
+coexpression_summary <- function(seurat_obj,
+                                 geneA,
+                                 geneB,
+                                 assay = "RNA",
+                                 slot = "counts",
+                                 thresh = 0,
+                                 mat) {
+  # get matrix
+  mat <- Seurat::GetAssayData(seurat_obj, assay = assay, layer = slot)
+  # ensure genes exist
+  missing_genes <- setdiff(c(geneA, geneB), rownames(mat))
+  if (length(missing_genes) > 0) {
+    stop("Missing genes in assay/slot: ", paste(missing_genes, collapse = ", "))
+  }
+
+  # logical vectors of positive cells
+  posA <- as.vector(mat[geneA, ] > thresh) # if thresh is set to 0, a single read is enough to make the cell "positive" for a gene
+  posB <- as.vector(mat[geneB, ] > thresh)
+
+  if (length(posA) != length(posB)) {
+    stop("Internal error: gene vectors have different lengths.")
+  }
+  total_cells <- length(posA)
+  if (total_cells == 0) {
+    # return zero-row tibble or tibble with NA proportions
+    return(tibble(
+      geneA = geneA,
+      geneB = geneB,
+      n_both = 0L,
+      n_onlyA = 0L,
+      n_onlyB = 0L,
+      n_neither = 0L,
+      prop_both = NA_real_,
+      prop_onlyA = NA_real_,
+      prop_onlyB = NA_real_,
+      prop_neither = NA_real_
+    ))
+  }
+
+    # describe the categories (used in tibble below)
+  both <- posA & posB
+  onlyA <- posA & !posB
+  onlyB <- posB & !posA
+  neither <- !posA & !posB
+    positive_A <- posA
+    positive_B <- posB
+
+  tibble(
+    geneA = geneA,
+    geneB = geneB,
+    positive_A = sum(posA),
+    positive_B = sum(posB),
+    n_both = sum(both),
+    n_onlyA = sum(onlyA),
+    n_onlyB = sum(onlyB),
+    n_neither = sum(neither),
+    prop_both = sum(both) / (sum(posA) + sum(posB)), # NOTE this is the proportion out of the cells that express AT LEAST one of them
+    prop_onlyA = sum(onlyA) / total_cells,
+    prop_onlyB = sum(onlyB) / total_cells,
+    prop_neither = sum(neither) / total_cells
+  )
+}
+
+# 2) make_pairs_of_paralogues: use the passed expressed_genes argument (no globals)
+make_pairs_of_paralogues <- function(paralogue_df,
+                                     expressed_genes,
+                                     type = "inparalogues") {
+  # safety: ensure required columns exist
+  if (!"gene" %in% names(paralogue_df) || !"V1" %in% names(paralogue_df)) {
+    stop("paralogue_df must contain columns 'gene' and 'V1' (group id).")
+  }
+
+  genes_of_interest_that_are_expressed <- paralogue_df %>%
+    filter(gene %in% expressed_genes) %>% # only consider genes that are found in the expressed_genes set (which is defined in the wrapper function (next chunk), as cells expressed in at least X number of cells)
+    group_by(V1) %>%
+    mutate(count = n()) %>%
+    ungroup() %>%
+    filter(count > 1) %>% # remove groups where no pairs are left
+    arrange(V1)
+
+  pairs_df <- genes_of_interest_that_are_expressed %>%
+    # keep only groups with exactly two genes (if you want >=2, change logic)
+    filter(count == 2) %>% # get rid of groups where there are more than two genes (for simplicity)
+    dplyr::group_by(V1) %>%
+    summarise(
+      geneA = unique(gene)[1],
+      geneB = unique(gene)[2],
+      .groups = "drop"
+    ) %>%
+    dplyr::rename(group = V1) %>%
+    mutate(type = type)
+
+  # If none, return empty tibble with consistent column names
+  if (nrow(pairs_df) == 0) {
+    return(tibble(group = character(), geneA = character(), geneB = character(), type = character()))
+  }
+  pairs_df
+}
+
+# 3) make_list_of_proportions: takes a pairs_df and returns a combined tibble
+make_list_of_proportions <- function(pairs_df,
+                                     seurat_obj,
+                                     assay = "RNA",
+                                     slot = "counts",
+                                     thresh = 0) {
+  if (is.null(pairs_df) || nrow(pairs_df) == 0) {
+    return(tibble())
+  }
+
+  res_list <- lapply(seq_len(nrow(pairs_df)), function(i) {
+    coexpression_summary(
+      seurat_obj = seurat_obj,
+      geneA = pairs_df$geneA[i],
+      geneB = pairs_df$geneB[i],
+      assay = assay,
+      slot = slot,
+      thresh = thresh
+    )
+  })
+
+  # use bind_rows to produce a tibble
+  dplyr::bind_rows(res_list)
+}
+
+
+
+```
+
+```{r}
+
+# 4) integrated wrapper: computes expressed genes, pairs, then proportions
+integrated_function_paralogue_proportion <- function(gene_list,
+                                                     paralogue_df,
+                                                     cell_threshold = 10,
+                                                     seurat_obj,
+                                                     assay = "RNA",
+                                                     slot = "counts",
+                                                     type = "inparalogues",
+                                                     thresh = 0) {
+  # get counts matrix and intersect gene_list with rownames
+  counts_mat <- Seurat::GetAssayData(seurat_obj, assay = assay, layer = slot)
+
+  present_genes <- intersect(gene_list, rownames(counts_mat))
+  if (length(present_genes) == 0) {
+    stop("None of the genes in gene_list are present in the assay/slot.")
+  }
+
+  positive_cell_counts <- rowSums(counts_mat[present_genes, , drop = FALSE] > 0)
+  genes_expressed <- names(positive_cell_counts)[positive_cell_counts >= cell_threshold] # only include genes that are expressed in at least X number of cells
+
+  if (length(genes_expressed) == 0) {
+    message("No genes passed the cell threshold; returning empty tibble.")
+    return(tibble())
+  }
+
+  # make pairs (assign output)
+  pairs_df <- make_pairs_of_paralogues(paralogue_df = paralogue_df,
+                                       expressed_genes = genes_expressed,
+                                       type = type)
+
+  if (nrow(pairs_df) == 0) {
+    message("No paralogue pairs (count == 2) found among expressed genes; returning empty tibble.")
+    return(tibble())
+  }
+
+  # compute proportions and return
+  res <- make_list_of_proportions(pairs_df = pairs_df,
+                                  seurat_obj = seurat_obj,
+                                  assay = assay, slot = slot, thresh = thresh)
+
+  # attach pair meta (group/type) if desired by joining on geneA/geneB
+  # If you want to keep group/type columns from pairs_df, join them back:
+  res_out <- res %>%
+    left_join(pairs_df, by = c("geneA", "geneB")) %>%
+    mutate(thresh_expression = thresh,
+          cell_threshold = cell_threshold)
+
+  # ---- NEW SECTION: save result to global environment ----
+  var_name <- paste0("res_out_", deparse(substitute(gene_list)), "_EXthresh", thresh, "_CELLthresh", cell_threshold)
+  assign(var_name, res_out, envir = .GlobalEnv)
+  message("Saved output to global environment as: ", var_name)
+
+  return(res_out)
+}
+
+
+```
+
+```{r}
+
+# Here I am randomising the gene pairs for the control dataset
+
+select_random_gene_pairs<- function(random_matched = random_matched_inparalogues_genes, n_genes = 500){
+# Randomly select genes (without replacement)
+set.seed(42)  # optional, for reproducibility
+    
+    
+    
+n <- min(n_genes, length(random_matched))      # up to 300
+n <- n - (n %% 2)                          # ensure even number (subtract 1 if odd)
+random_genes <- sample(random_matched, n) # get a random set of control genes 
+
+    
+random_genes_df<- data.frame(gene = random_genes) %>%
+mutate(V1 = rep(1:(n()/2), each = 2)) # pair them randomly
+
+# Inspect
+length(random_genes)
+head(random_genes)
+    
+# get name for saving
+name <- deparse(substitute(random_matched))
+
+assign(paste0(name, "_paired_set_genes"),
+       random_genes,
+       envir = .GlobalEnv)
+    
+    assign(paste0(name, "_paired_set_df"),
+       random_genes_df,
+       envir = .GlobalEnv)
+    
+    }
+
+
+```
+
+```{r}
+# get a random gene set for each category
+select_random_gene_pairs(random_matched_inparalogues_genes)
+select_random_gene_pairs(random_matched_ancient_paralogues_genes)
+select_random_gene_pairs(random_matched_smansoni_srod_inparalogues_genes)
+
+length(random_matched_ancient_paralogues_genes_paired_set_genes)
+length(random_matched_inparalogues_genes_paired_set_genes)
+length(random_matched_smansoni_srod_inparalogues_genes_paired_set_genes)
+
+
+
+```
+
+# Now I will actually assess the single cell co-expression level
+
+```{r}
+
+integrated_function_paralogue_proportion(gene_list = smansoni_srod_inparalogues_genes,
+                                                     paralogue_df = smansoni_srod_inparalogues,
+                                                     cell_threshold = 10,
+                                                     merged.joined,
+                                                     assay = "RNA",
+                                                     slot = "counts",
+                                                     type = "smansoni_rod",
+                                                     thresh = 0)
+
+integrated_function_paralogue_proportion(gene_list = inparalogues_genes,
+                                                     paralogue_df = inparalogues,
+                                                     cell_threshold = 10,
+                                                     merged.joined,
+                                                     assay = "RNA",
+                                                     slot = "counts",
+                                                     type = "inparalogues",
+                                                     thresh = 0)
+
+integrated_function_paralogue_proportion(gene_list = ancient_paralogues_genes,
+                                                     paralogue_df = ancient_paralogues,
+                                                     cell_threshold = 10,
+                                                     merged.joined,
+                                                     assay = "RNA",
+                                                     slot = "counts",
+                                                     type = "ancient_duplications",
+                                                     thresh = 0)
+
+
+
+```
+
+```{r}
+
+integrated_function_paralogue_proportion(gene_list = random_matched_inparalogues_genes_paired_set_genes,
+                                                     paralogue_df = random_matched_inparalogues_genes_paired_set_df,
+                                                     cell_threshold = 10,
+                                                     merged.joined,
+                                                     assay = "RNA",
+                                                     slot = "counts",
+                                                     type = "random_inparalogue_matched",
+                                                     thresh = 0)
+
+integrated_function_paralogue_proportion(gene_list = random_matched_smansoni_srod_inparalogues_genes_paired_set_genes,
+                                                     paralogue_df = random_matched_smansoni_srod_inparalogues_genes_paired_set_df,
+                                                     cell_threshold = 10,
+                                                     merged.joined,
+                                                     assay = "RNA",
+                                                     slot = "counts",
+                                                     type = "random_sman_rod_matched",
+                                                     thresh = 0)
+
+integrated_function_paralogue_proportion(gene_list = random_matched_ancient_paralogues_genes_paired_set_genes,
+                                                     paralogue_df = random_matched_ancient_paralogues_genes_paired_set_df,
+                                                     cell_threshold = 10,
+                                                     merged.joined,
+                                                     assay = "RNA",
+                                                     slot = "counts",
+                                                     type = "random_ancient_duplication_matched",
+                                                     thresh = 0)
+
+```
+
+```{r}
+
+write.csv(res_out_inparalogues_genes_EXthresh0_CELLthresh10,
+          "res_out_inparalogues_genes_EXthresh0_CELLthresh10.csv")
+
+
+write.csv(res_out_smansoni_srod_inparalogues_genes_EXthresh0_CELLthresh10,
+          "res_out_smansoni_srod_inparalogues_genes_EXthresh0_CELLthresh10.csv")
+
+
+write.csv(res_out_ancient_paralogues_genes_EXthresh0_CELLthresh10,
+          "res_out_ancient_paralogues_genes_EXthresh0_CELLthresh10.csv")
+
+#
+
+write.csv(res_out_random_matched_inparalogues_genes_paired_set_genes_EXthresh0_CELLthresh10,
+          "inparalogue_single_cell_coexpression_random_matched_control.csv")
+
+write.csv(res_out_random_matched_smansoni_srod_inparalogues_genes_paired_set_genes_EXthresh0_CELLthresh10, "smansoni_rod_single_cell_coexpression_random_matched_control.csv")
+
+write.csv(res_out_random_matched_ancient_paralogues_genes_paired_set_genes_EXthresh0_CELLthresh10,
+          "ancient_dup_single_cell_coexpression_random_matched_control.csv")
+
+# Merge the controls with their respective datasets
+
+inparalogue_single_cell_coexpression<- rbind(res_out_inparalogues_genes_EXthresh0_CELLthresh10,
+      res_out_random_matched_inparalogues_genes_paired_set_genes_EXthresh0_CELLthresh10)
+
+smansoni_rod_single_cell_coexpression<- rbind(res_out_smansoni_srod_inparalogues_genes_EXthresh0_CELLthresh10,
+      res_out_random_matched_smansoni_srod_inparalogues_genes_paired_set_genes_EXthresh0_CELLthresh10)
+
+ancient_dup_single_cell_coexpression<- rbind(res_out_ancient_paralogues_genes_EXthresh0_CELLthresh10,
+      res_out_random_matched_ancient_paralogues_genes_paired_set_genes_EXthresh0_CELLthresh10)
+
+
+write.csv(inparalogue_single_cell_coexpression, "inparalogue_single_cell_coexpression.csv")
+write.csv(smansoni_rod_single_cell_coexpression, "smansoni_rod_single_cell_coexpression.csv")
+write.csv(ancient_dup_single_cell_coexpression, "ancient_dup_single_cell_coexpression.csv")
+
+
+```
+
+
+
