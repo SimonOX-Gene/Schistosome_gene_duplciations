@@ -1,0 +1,511 @@
+---
+title: "Markdown_coexpression_seurat_plots"
+author: "Simon Kershenbaum"
+date: "2026-03-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r }
+library(plyr)   # for mapvalues (or use dplyr::recode)
+library(Matrix)
+library(dplyr)
+library(Seurat)
+library(ggplot2)
+library(tidyr)
+library(patchwork)
+library(ggpubr)
+
+library(SingleCellExperiment)
+library(viridis)
+
+```
+
+
+
+```{r }
+########################### IF JUST WANT DOWNSTREAM ANALYSIS #############################
+
+########################### START HERE ####################################################
+
+merged<- readRDS("../merged_integrated.rds")
+merged.joined <- JoinLayers(merged)
+
+merged.markers<- read.csv("../merged.markers.csv")
+
+#
+
+inparalogues<- read.csv("../Inparalogues_Andres_List.csv", header = F) %>%
+mutate(gene = sub("_", "-", V3))
+
+smansoni_srod_inparalogues<- read.csv("../Mansoni_Rodhaini_Andres_List.csv", header = F) %>%
+mutate(gene = sub("_", "-", V3))
+
+non_duplicated<- read.csv("../Non_duplicated_genes_as_control.csv", header =T) %>%
+mutate(gene = sub("_", "-", Gene_ID))
+
+ancient_paralogues<- read.csv("../Ancient_Paralogues_Andres_List.csv", header =F) %>%
+mutate(gene = sub("_", "-", V3))%>%
+dplyr::select(-V4)
+
+inparalogues_genes<- inparalogues$gene
+smansoni_srod_inparalogues_genes<- smansoni_srod_inparalogues$gene
+
+non_duplicated_genes<- non_duplicated$gene
+
+ancient_paralogues_genes<- ancient_paralogues$gene
+
+#
+inparalogue_single_cell_coexpression<- read.csv("../inparalogue_single_cell_coexpression.csv")
+smansoni_rod_single_cell_coexpression<- read.csv("../smansoni_rod_single_cell_coexpression.csv")
+ancient_dup_single_cell_coexpression<- read.csv("../ancient_dup_single_cell_coexpression.csv")
+
+#
+
+# Here I am randomising the gene paris for the control dataset
+
+select_random_gene_pairs<- function(random_matched = random_matched_inparalogues_genes, n_genes = 500){
+# Randomly select genes (without replacement)
+set.seed(42)  # optional, for reproducibility
+    
+    
+    
+n <- min(n_genes, length(random_matched))      # up to 300
+n <- n - (n %% 2)                          # ensure even number (subtract 1 if odd)
+random_genes <- sample(random_matched, n) # get a random set of control genes 
+
+    
+random_genes_df<- data.frame(gene = random_genes) %>%
+dplyr::mutate(V1 = rep(1:(n()/2), each = 2)) # pair them randomly
+
+# Inspect
+length(random_genes)
+head(random_genes)
+    
+# get name for saving
+name <- deparse(substitute(random_matched))
+
+assign(paste0(name, "_paired_set_genes"),
+       random_genes,
+       envir = .GlobalEnv)
+    
+    assign(paste0(name, "_paired_set_df"),
+       random_genes_df,
+       envir = .GlobalEnv)
+    
+    }
+
+# old gene lists
+#snail_stage_duplications<- read.csv("snail_stage_duplications.csv", header = T) # generated in the Bulk.ipynb code
+#snail_stage_duplications_smansoni_srodhaini<- read.csv("snail_stage_duplications_smansoni_srodhaini.csv")
+#snail_stage_duplications_ancient<- read.csv("snail_stage_duplications_ancient.csv")
+
+#
+mollusc_stage_inparalogues<- read.csv("../mollusc_stage_inparalogues.csv")
+mollusc_stage_ancient<- read.csv("../mollusc_stage_ancient.csv")
+mollusc_stage_smansoni_rodhaini<- read.csv("../mollusc_stage_smansoni_rodhaini.csv")
+
+#
+mammalian_stage_inparalogues<- read.csv("../mammalian_stage_inparalogues.csv")
+mammalian_stage_ancient<- read.csv("../mammalian_stage_ancient.csv")
+mammalian_stage_smansoni_rodhaini<- read.csv("../mammalian_stage_smansoni_rodhaini.csv")
+
+#
+
+broad_expression_inparalogues<- read.csv("../broad_expression_inparalogues.csv")
+broad_expression_ancient<- read.csv("../broad_expression_ancient.csv")
+broad_expression_smansoni_rodhaini<- read.csv("../broad_expression_smansoni_rodhaini.csv")
+
+#
+
+mollusc_stage_non_duplicated<- read.csv("../mollusc_stage_non_duplicated.csv")
+broad_expression_non_duplicated<- read.csv("../broad_expression_non_duplicated.csv")
+mammalian_stage_non_duplicated<- read.csv("../mammalian_stage_non_duplicated.csv")
+```
+
+```{r}
+
+# This is just confirming that the total number of cells expressing either gene A or gene B is about the same in the control and test datasets.
+# Can consider adding this to the supplementary
+
+ggplot(inparalogue_single_cell_coexpression, 
+       aes(x = positive_A + positive_B, # the total number of cells positive for genes
+           fill = type)) +
+  geom_density(alpha = 0.5) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 8, angle = 45, hjust = 1),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+ggplot(smansoni_rod_single_cell_coexpression, 
+       aes(x = positive_A + positive_B, # the total number of cells positive for genes
+           fill = type)) +
+  geom_density(alpha = 0.5) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 8, angle = 45, hjust = 1),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+ggplot(ancient_dup_single_cell_coexpression, 
+       aes(x = positive_A + positive_B, # the total number of cells positive for genes
+           fill = type)) +
+  geom_density(alpha = 0.5) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 8, angle = 45, hjust = 1),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+
+```
+
+```{r}
+
+# Get a figure for the supplementary that shows:
+
+# The difference between control and paralogues when expression is not accounted for.
+# The difference between control and paralogues when control is matched to expression level
+all_coexpression<- rbind(ancient_dup_single_cell_coexpression,
+            smansoni_rod_single_cell_coexpression,
+            inparalogue_single_cell_coexpression
+                         ) %>%
+  mutate(type = factor(type, 
+                        levels = c("inparalogues", "random_inparalogue_matched",
+                                   "smansoni_rod", "random_sman_rod_matched",
+                                   "ancient_duplications", "random_ancient_duplication_matched")))
+variation_in_expression_paralogues_plot<- ggplot(all_coexpression %>%
+       filter(!grepl("random", type)), 
+       aes(x = log(positive_A + positive_B), # the total number of cells positive for genes
+           fill = type)) +
+  geom_density(alpha = 0.5) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 8, angle = 45, hjust = 1),
+    axis.title = element_text(size = 18),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) + scale_fill_manual(values = c("inparalogues" = "#F8766D",
+                                   "smansoni_rod" = "#7CAE00",
+                                   "ancient_duplications" = "#00BFC4")) +
+xlab("Total # of cells expressing paralogues") + ggtitle("Paralogue groups of interest")
+
+variation_in_expression_matched_controls_plot<- ggplot(all_coexpression %>%
+       filter(grepl("random", type)), 
+       aes(x = log(positive_A + positive_B), # the total number of cells positive for genes
+           fill = type)) +
+  geom_density(alpha = 0.5) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 8, angle = 45, hjust = 1),
+    axis.title = element_text(size = 18),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) + scale_fill_manual(values = c("random_inparalogue_matched" = "#F8766D",
+                                   "random_sman_rod_matched" = "#7CAE00",
+                                   "random_ancient_duplication_matched" = "#00BFC4")) +
+xlab("Total # of cells expressing paralogues") + ggtitle("Expression matched controls")
+
+
+#
+
+combined_plot_variation_in_expression <- ggarrange(
+  variation_in_expression_paralogues_plot,
+  variation_in_expression_matched_controls_plot,
+  ncol = 1,   # one column
+  nrow = 2,   # two rows (stacked)
+  align = "v" # optional: vertically align the plots
+)
+
+
+ggsave("combined_plot_variation_in_expression.png",
+       combined_plot_variation_in_expression, 
+       dpi = 300, width = 12, height = 8)
+
+combined_plot_variation_in_expression
+
+```
+
+```{r}
+
+# HERE I AM ADDING A COLUMN THAT GIVE A MORE INTUITIVE PROPORTION OF COEXPRESSED CELLS
+# Basically, this shows the proportion of coexpressing cells out of all the cells that express at least one of the genes (rather than all the cells in total)
+
+inparalogue_single_cell_coexpression<- inparalogue_single_cell_coexpression%>%
+       mutate(prop_of_sum_expressed = n_both / (positive_A + positive_B))
+smansoni_rod_single_cell_coexpression<-smansoni_rod_single_cell_coexpression%>%
+       mutate(prop_of_sum_expressed = n_both / (positive_A + positive_B))
+ancient_dup_single_cell_coexpression<-ancient_dup_single_cell_coexpression%>%
+       mutate(prop_of_sum_expressed = n_both / (positive_A + positive_B))
+
+```
+
+```{r}
+
+
+single_cell_inparalogues_coexpression_plot<- ggplot(inparalogue_single_cell_coexpression %>%
+       mutate(type_clean = ifelse(type == "inparalogues", "Inparalogues", "Matched Control")),
+      aes(x = type_clean, y = prop_of_sum_expressed, fill = type_clean)) + geom_boxplot() + 
+geom_point(position = position_jitter()) +  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title = element_text(size = 18),axis.title.x = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black") 
+  ) +
+ylab("Proportion of cells with coexpression") +
+scale_fill_manual(values = c("#F8766D", "#C77CFF"))
+
+single_cell_inparalogues_coexpression_plot
+
+
+
+ggsave("single_cell_inparalogues_coexpression_plot.png",
+       single_cell_inparalogues_coexpression_plot, 
+       dpi = 300, width = 8, height = 8)
+
+
+wilcox.test(filter(inparalogue_single_cell_coexpression, type == "inparalogues")$prop_of_sum_expressed,
+           filter(inparalogue_single_cell_coexpression, type == "random_inparalogue_matched")$prop_of_sum_expressed)
+
+length(filter(inparalogue_single_cell_coexpression, type == "inparalogues")$prop_of_sum_expressed)
+length(filter(inparalogue_single_cell_coexpression, type == "random_inparalogue_matched")$prop_of_sum_expressed)
+
+mean(filter(inparalogue_single_cell_coexpression, type == "inparalogues")$prop_of_sum_expressed)
+mean(filter(inparalogue_single_cell_coexpression, type == "random_inparalogue_matched")$prop_of_sum_expressed)
+
+```
+
+```{r}
+
+
+single_cell_man_rod_coexpression_plot<- ggplot(smansoni_rod_single_cell_coexpression %>%
+       mutate(type_clean = ifelse(type == "smansoni_rod", "S.mansoni-S.rodhaini", "Matched Control")),
+      aes(x = reorder(type_clean, -prop_of_sum_expressed), y = prop_of_sum_expressed, fill = type_clean)) + geom_boxplot() + 
+geom_point(position = position_jitter()) +  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title = element_text(size = 18),axis.title.x = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black") 
+  ) +
+ylab("Proportion of cells with coexpression") +
+scale_fill_manual(values = c("S.mansoni-S.rodhaini"="#7CAE00", "Matched Control"="#C77CFF"))
+
+single_cell_man_rod_coexpression_plot
+
+ggsave("single_cell_man_rod_coexpression_plot.png",
+       single_cell_man_rod_coexpression_plot, 
+       dpi = 300, width = 8, height = 8)
+
+wilcox.test(filter(smansoni_rod_single_cell_coexpression, type == "smansoni_rod")$prop_of_sum_expressed,
+           filter(smansoni_rod_single_cell_coexpression, type == "random_sman_rod_matched")$prop_of_sum_expressed)
+
+
+length(filter(smansoni_rod_single_cell_coexpression, type == "smansoni_rod")$prop_of_sum_expressed)
+length(filter(smansoni_rod_single_cell_coexpression, type == "random_sman_rod_matched")$prop_of_sum_expressed)
+
+mean(filter(smansoni_rod_single_cell_coexpression, type == "smansoni_rod")$prop_of_sum_expressed)
+mean(filter(smansoni_rod_single_cell_coexpression, type == "random_sman_rod_matched")$prop_of_sum_expressed)
+```
+
+```{r}
+
+single_cell_ancient_coexpression_plot<- ggplot(ancient_dup_single_cell_coexpression %>%
+       mutate(type_clean = ifelse(type == "ancient_duplications", "Ancient paralogues", "Matched Control")),
+      aes(x = type_clean, y = prop_of_sum_expressed, fill = type_clean)) + geom_boxplot() + 
+geom_point(position = position_jitter()) +  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title = element_text(size = 18),axis.title.x = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black") 
+  ) +
+ylab("Proportion of cells with coexpression") +
+scale_fill_manual(values = c("Ancient paralogues"="#00BFC4", "Matched Control"="#C77CFF"))
+
+single_cell_ancient_coexpression_plot
+
+ggsave("single_cell_ancient_coexpression_plot.png",
+       single_cell_ancient_coexpression_plot, 
+       dpi = 300, width = 8, height = 8)
+
+
+wilcox.test(filter(ancient_dup_single_cell_coexpression, type == "ancient_duplications")$prop_of_sum_expressed,
+           filter(ancient_dup_single_cell_coexpression, type == "random_ancient_duplication_matched")$prop_of_sum_expressed)
+
+
+length(filter(ancient_dup_single_cell_coexpression, type == "ancient_duplications")$prop_of_sum_expressed)
+length(filter(ancient_dup_single_cell_coexpression, type == "random_ancient_duplication_matched")$prop_of_sum_expressed)
+
+mean(filter(ancient_dup_single_cell_coexpression, type == "ancient_duplications")$prop_of_sum_expressed)
+mean(filter(ancient_dup_single_cell_coexpression, type == "random_ancient_duplication_matched")$prop_of_sum_expressed)
+
+```
+
+```{r}
+
+View(ancient_dup_single_cell_coexpression)
+
+ancient_ratio<- mean(filter(ancient_dup_single_cell_coexpression, type == "ancient_duplications")$prop_of_sum_expressed) / 
+  mean(filter(ancient_dup_single_cell_coexpression, type == "random_ancient_duplication_matched")$prop_of_sum_expressed)
+
+smansoni_rodhaini_ratio<- mean(filter(smansoni_rod_single_cell_coexpression, type == "smansoni_rod")$prop_of_sum_expressed) / 
+  mean(filter(smansoni_rod_single_cell_coexpression, type == "random_sman_rod_matched")$prop_of_sum_expressed)
+
+inparalogues_ratio<- mean(filter(inparalogue_single_cell_coexpression, type == "inparalogues")$prop_of_sum_expressed) / 
+  mean(filter(inparalogue_single_cell_coexpression, type == "random_inparalogue_matched")$prop_of_sum_expressed)
+
+
+#
+
+df_for_ratio_plot<- data.frame(ratio = c(ancient_ratio,
+                                         smansoni_rodhaini_ratio,
+                                         inparalogues_ratio),
+                               type = c("Ancient paralogues",
+                                        "S.mansoni-S.rodhaini",
+                                        "Inparalogues"))
+
+#
+df_for_ratio_plot
+
+ratio_to_control_coexpression<- ggplot(df_for_ratio_plot,
+       aes(x = reorder(type, -ratio), y = ratio, fill = type)) + 
+  geom_bar(stat = "identity")+ scale_fill_manual(values = c("Inparalogues" = "#F8766D",
+                                   "S.mansoni-S.rodhaini" = "#7CAE00",
+                                   "Ancient paralogues" = "#00BFC4")) + theme(
+    axis.text.y = element_text(size = 14),axis.title.y = element_text(size = 16),
+    axis.text.x = element_text(size = 12),
+    axis.title = element_text(size = 12), 
+    axis.title.x = element_blank(),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) + ylab("Paralogue coexpression / Control coexpression")
+
+ratio_to_control_coexpression
+
+ggsave("ratio_to_control_coexpression.png", ratio_to_control_coexpression,
+       width = 8, height = 8, dpi = 300)
+
+```
+
+
+
+
+```{r}
+
+# I need to simplify the analysis of coexpression at the single cell level 
+# I want to show a boxplot with inparalogues, smansoni-clade, and ancient paralogues. Each point is a paralogous pair, and the values are the the proportions of coexpression of paralogues / the proportions of coexpression of match control
+
+# Alternatively I just keep the original split boxplot - and say that the P-values are more significant for the younger paralogues (and mention the differences in the text rather than show the barplot)
+
+# Another option is to represent this as a delta in the proportions?
+
+# I can get the baseline co-expression of the matched controls (so just a mean) - and then ask how much more relative to this baseline do the inparalogues have
+
+ancient_dup_single_cell_coexpression_baseline<- ancient_dup_single_cell_coexpression %>%
+  mutate(baseline =  mean(filter(ancient_dup_single_cell_coexpression, type == "random_ancient_duplication_matched")$prop_of_sum_expressed))
+  
+smansoni_rod_single_cell_coexpression_baseline<- smansoni_rod_single_cell_coexpression %>%
+  mutate(baseline =  mean(filter(smansoni_rod_single_cell_coexpression, type == "random_sman_rod_matched")$prop_of_sum_expressed))
+  
+
+inparalogue_single_cell_coexpression_baseline<- inparalogue_single_cell_coexpression %>%
+  mutate(baseline =  mean(filter(inparalogue_single_cell_coexpression, type == "random_inparalogue_matched")$prop_of_sum_expressed))
+  
+
+coexpression_all<- rbind(ancient_dup_single_cell_coexpression_baseline,
+                         smansoni_rod_single_cell_coexpression_baseline,
+                         inparalogue_single_cell_coexpression_baseline) %>%
+  filter(!grepl("random", type))
+
+
+coexpression_all_with_random<- rbind(ancient_dup_single_cell_coexpression_baseline,
+                         smansoni_rod_single_cell_coexpression_baseline,
+                         inparalogue_single_cell_coexpression_baseline)
+
+write.csv(coexpression_all_with_random,
+          "coexpression_all_with_matched_controls.csv")
+   
+View(coexpression_all)
+
+
+single_cell_coexpression_controls_intergrated<- ggplot(
+  coexpression_all %>%
+    mutate(type = ifelse(type == "inparalogues", "Inparalogues",
+                         ifelse(type == "smansoni_rod", "S.mansoni-clade",
+                                "Ancient paralogues"))),
+  aes(
+    x = reorder(type, -(prop_of_sum_expressed / baseline)),
+    y = prop_of_sum_expressed / baseline,
+    fill = type
+  )
+) +
+  geom_boxplot() +
+  geom_point(position = position_jitter()) +
+  scale_fill_manual(values = c("Inparalogues" = "#F8766D",
+                                   "S.mansoni-clade" = "#7CAE00",
+                                   "Ancient paralogues" = "#00BFC4")) +
+theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title = element_text(size = 18),axis.title.x = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black") 
+  ) + ylab("Proportion of coexpression / baseline coexpression of controls")
+
+single_cell_coexpression_controls_intergrated
+
+
+ggsave("single_cell_coexpression_controls_intergrated.jpg",
+       single_cell_coexpression_controls_intergrated,
+       height = 8,
+       width = 8,
+       dpi =300)
+
+
+# Create normalized ratio
+coexpression_all <- coexpression_all %>%
+  mutate(ratio = prop_of_sum_expressed / baseline)
+
+# Pairwise Wilcoxon tests
+pairwise.wilcox.test(
+  coexpression_all$ratio,
+  coexpression_all$type,
+  p.adjust.method = "BH"
+)
+
+wilcox.test(
+  filter(coexpression_all, type == "ancient_duplications")$ratio,
+filter(coexpression_all, type == "inparalogues")$ratio)
+
+wilcox.test(
+  filter(coexpression_all, type == "ancient_duplications")$ratio,
+filter(coexpression_all, type == "smansoni_rod")$ratio)
+
+```
+
