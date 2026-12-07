@@ -1,0 +1,1362 @@
+---
+title: "Bulk_Andres_paper"
+author: "Simon Kershenbaum"
+date: "2026-03-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Load libraries
+```{r, echo=FALSE}
+  library(ggplot2)
+  library(dplyr)
+  library(tidyr)
+  library(ggpubr)
+  library(topGO)
+  library(stringr)
+  library(scales)
+  library(data.table)
+
+  library(emmeans)
+
+
+library(purrr)
+
+library(ggfortify)
+
+
+
+```
+# Load objects
+```{r}
+
+inparalogues<- read.csv("../Inparalogues_Andres_List.csv", header = F) %>%
+  mutate(gene = sub("_", "-", V3)) %>%
+  dplyr::select(V1, V2, V3, V12, gene) %>%
+  dplyr::rename(V4 = V12)
+
+smansoni_srod_inparalogues<- read.csv("../Mansoni_Rodhaini_Andres_List.csv", header = F) %>%
+  mutate(gene = sub("_", "-", V3))%>%
+  dplyr::select(V1, V2, V3, V6, gene) %>%
+  dplyr::rename(V4 = V6)
+
+ancient_paralogues<- read.csv("../Ancient_Paralogues_Andres_List.csv", header =F)%>%
+  mutate(gene = sub("_", "-", V3))
+
+non_duplicated<- read.csv("../Non_duplicated_genes_as_control.csv", header =T)%>%
+mutate(gene = sub("_", "-", Gene_ID))
+
+inparalogues_genes<- inparalogues$gene
+smansoni_srod_inparalogues_genes<- smansoni_srod_inparalogues$gene
+
+ancient_paralogues_genes<- ancient_paralogues$gene
+
+non_duplicated_genes<- non_duplicated$gene
+
+#
+
+meta_data<- read.csv("../meta_data_full_fixed.csv") # generated in the DESeq2_PCA_sex_confirmation script # must contain a column named 'condition' (or change below)
+
+
+```
+
+
+
+```{r get_TPMs, echo=FALSE}
+
+# Here I am just getting the bulk RNAseq results from the Buddenborg et al paper into a format convenient for plotting. I am specifically getting the TPMs per stage and annotating which genes correspond to duplications of different types.
+
+
+
+fc_file   <- "../gene_counts_matrix_geneID_Buddenborg_data.txt"  # your featureCounts output
+out_tpm <- "../gene_TPM_matrix.csv" # For if you want to save it
+
+
+# Read featureCounts output
+fc <- read.delim(fc_file, comment.char = "#", check.names = FALSE, stringsAsFactors = FALSE)
+
+# Find gene id column name (Geneid or GeneID)
+gid.col <- if ("Geneid" %in% colnames(fc)) "Geneid" else if ("GeneID" %in% colnames(fc)) "GeneID" else stop("No Geneid/GeneID column found")
+
+# Extract gene lengths (featureCounts 'Length' column)
+if (! "Length" %in% colnames(fc)) stop("No Length column found in featureCounts output; cannot compute TPM.")
+lengths_bp <- fc$Length
+names(lengths_bp) <- fc[[gid.col]]
+
+# Extract raw counts columns (remove meta columns)
+meta_cols <- c(gid.col, "Chr","Start","End","Strand","Length")
+count_cols <- setdiff(colnames(fc), meta_cols)
+if (length(count_cols) == 0) stop("No sample count columns detected in featureCounts file.")
+counts_df <- fc[, count_cols, drop = FALSE]
+
+# Clean sample names (optional) — keep only basenames and remove bam suffix
+colnames(counts_df) <- basename(colnames(counts_df))
+colnames(counts_df) <- sub("_Aligned.sortedByCoord.out.bam$", "", colnames(counts_df))
+
+# Clean gene IDs (remove gene: prefix if present)
+gene_ids <- as.character(fc[[gid.col]])
+gene_ids <- sub("^gene:", "", gene_ids)
+rownames(counts_df) <- gene_ids
+names(lengths_bp) <- gene_ids
+
+# Convert counts to numeric (integers)
+counts_mat <- apply(counts_df, 2, function(x) as.numeric(as.character(x)))
+rownames(counts_mat) <- gene_ids
+
+# TPM function
+compute_tpm <- function(counts, lengths_bp) {
+  # counts: numeric vector for one sample
+  # lengths_bp: named numeric vector of same length (bp)
+  lengths_kb <- lengths_bp / 1000
+  # avoid division by zero
+  lengths_kb[lengths_kb == 0] <- NA
+  rpk <- counts / lengths_kb
+  # handle NA (genes with length 0)
+  rpk[is.na(rpk)] <- 0
+  tpm <- (rpk / sum(rpk)) * 1e6
+  return(tpm)
+}
+
+# Compute TPM per sample (column-wise)
+tpm_mat <- apply(counts_mat, 2, function(col) compute_tpm(col, lengths_bp[rownames(counts_mat)]))
+
+################################
+
+count_matrix_TPM_df<- as.data.frame(tpm_mat)
+
+meta_data_filter_eggs<- meta_data %>% # filter the metadata for stage of interest
+    dplyr::filter(stage %in% c("Eggs"))
+
+meta_data_filter_Miracidia<- meta_data %>% # filter the metadata for stage of interest
+    dplyr::filter(stage %in% c("Miracidia"))
+
+meta_data_filter_1d_Sporocysts<- meta_data %>% # filter the metadata for stage of interest
+    dplyr::filter(stage %in% c("1d_Sporocysts"))
+
+meta_data_filter_5d_Sporocysts<- meta_data %>% # filter the metadata for stage of interest
+    dplyr::filter(stage %in% c("5d_Sporocysts"))
+   
+meta_data_filter_2day_somule<- meta_data %>% # filter the metadata for stage of interest
+    dplyr::filter(stage %in% c("2d_Somules"))
+
+meta_data_filter_32day_sporocyst<- meta_data %>% # filter the metadata for stage of interest
+    dplyr::filter(stage %in% c("32d_Sporocysts"))
+
+meta_data_filter_Cercariae<- meta_data %>% # filter the metadata for stage of interest
+    dplyr::filter(stage %in% c("Cercariae"))
+
+meta_data_filter_26d_Juveniles<- meta_data %>% # filter the metadata for stage of interest
+    dplyr::filter(stage %in% c("26d_Juveniles"))
+
+
+
+count_matrix_TPM_2d_Somule <- count_matrix_TPM_df %>% # filter the count matrix based on the filtered metadata
+    dplyr::select(all_of(meta_data_filter_2day_somule$ENA_sample_accession))%>%
+dplyr::mutate(TPM_mean = rowMeans(across(everything()))) %>%
+dplyr::mutate(gene = rownames(count_matrix_TPM_df)) %>%
+dplyr::mutate(gene_mod = sub("\\..*", "", gene))%>%
+dplyr::mutate(gene_mod = sub("_", "-", gene_mod)) %>%
+dplyr::mutate(stage = "2d_Somule") %>%
+   dplyr::select(-starts_with("ERS"))
+
+
+count_matrix_TPM_32d_Sporocysts <- count_matrix_TPM_df %>% # filter the count matrix based on the filtered metadata
+    dplyr::select(all_of(meta_data_filter_32day_sporocyst$ENA_sample_accession))%>%
+dplyr::mutate(TPM_mean = rowMeans(across(everything()))) %>%
+dplyr::mutate(gene = rownames(count_matrix_TPM_df)) %>%
+dplyr::mutate(gene_mod = sub("\\..*", "", gene))%>%
+dplyr::mutate(gene_mod = sub("_", "-", gene_mod)) %>%
+dplyr::mutate(stage = "32d_Sporocysts") %>%
+  dplyr::select(-starts_with("ERS"))
+
+
+count_matrix_TPM_Cercariae <- count_matrix_TPM_df %>% # filter the count matrix based on the filtered metadata
+    dplyr::select(all_of(meta_data_filter_Cercariae$ENA_sample_accession))%>%
+dplyr::mutate(TPM_mean = rowMeans(across(everything()))) %>%
+dplyr::mutate(gene = rownames(count_matrix_TPM_df)) %>%
+dplyr::mutate(gene_mod = sub("\\..*", "", gene))%>%
+dplyr::mutate(gene_mod = sub("_", "-", gene_mod)) %>%
+dplyr::mutate(stage = "Cercariae") %>%
+   dplyr::select(-starts_with("ERS"))
+
+
+count_matrix_TPM_26d_Juveniles <- count_matrix_TPM_df %>% # filter the count matrix based on the filtered metadata
+    dplyr::select(all_of(meta_data_filter_26d_Juveniles$ENA_sample_accession))%>%
+dplyr::mutate(TPM_mean = rowMeans(across(everything()))) %>%
+dplyr::mutate(gene = rownames(count_matrix_TPM_df)) %>%
+dplyr::mutate(gene_mod = sub("\\..*", "", gene))%>%
+dplyr::mutate(gene_mod = sub("_", "-", gene_mod)) %>%
+dplyr::mutate(stage = "26d_Juveniles") %>%
+   dplyr::select(-starts_with("ERS"))
+
+count_matrix_TPM_Eggs <- count_matrix_TPM_df %>% # filter the count matrix based on the filtered metadata
+    dplyr::select(all_of(meta_data_filter_eggs$ENA_sample_accession))%>%
+dplyr::mutate(TPM_mean = rowMeans(across(everything()))) %>%
+dplyr::mutate(gene = rownames(count_matrix_TPM_df)) %>%
+dplyr::mutate(gene_mod = sub("\\..*", "", gene))%>%
+dplyr::mutate(gene_mod = sub("_", "-", gene_mod)) %>%
+dplyr::mutate(stage = "Eggs") %>%
+   dplyr::select(-starts_with("ERS"))
+
+count_matrix_TPM_Miracidia <- count_matrix_TPM_df %>% # filter the count matrix based on the filtered metadata
+    dplyr::select(all_of(meta_data_filter_Miracidia$ENA_sample_accession))%>%
+dplyr::mutate(TPM_mean = rowMeans(across(everything()))) %>%
+dplyr::mutate(gene = rownames(count_matrix_TPM_df)) %>%
+dplyr::mutate(gene_mod = sub("\\..*", "", gene))%>%
+dplyr::mutate(gene_mod = sub("_", "-", gene_mod)) %>%
+dplyr::mutate(stage = "Miracidia") %>%
+   dplyr::select(-starts_with("ERS"))
+
+count_matrix_TPM_1d_Sporocysts <- count_matrix_TPM_df %>% # filter the count matrix based on the filtered metadata
+    dplyr::select(all_of(meta_data_filter_1d_Sporocysts$ENA_sample_accession))%>%
+dplyr::mutate(TPM_mean = rowMeans(across(everything()))) %>%
+dplyr::mutate(gene = rownames(count_matrix_TPM_df)) %>%
+dplyr::mutate(gene_mod = sub("\\..*", "", gene))%>%
+dplyr::mutate(gene_mod = sub("_", "-", gene_mod)) %>%
+dplyr::mutate(stage = "1d_Sporocysts") %>%
+   dplyr::select(-starts_with("ERS"))
+
+count_matrix_TPM_5d_Sporocysts <- count_matrix_TPM_df %>% # filter the count matrix based on the filtered metadata
+    dplyr::select(all_of(meta_data_filter_5d_Sporocysts$ENA_sample_accession))%>%
+dplyr::mutate(TPM_mean = rowMeans(across(everything()))) %>%
+dplyr::mutate(gene = rownames(count_matrix_TPM_df)) %>%
+dplyr::mutate(gene_mod = sub("\\..*", "", gene))%>%
+dplyr::mutate(gene_mod = sub("_", "-", gene_mod)) %>%
+dplyr::mutate(stage = "5d_Sporocysts") %>%
+   dplyr::select(-starts_with("ERS"))
+
+
+count_matrix_TPM_staged<- rbind(count_matrix_TPM_2d_Somule,
+                               count_matrix_TPM_32d_Sporocysts,
+                               count_matrix_TPM_Cercariae,
+                               count_matrix_TPM_26d_Juveniles,
+                               count_matrix_TPM_5d_Sporocysts,
+                               count_matrix_TPM_1d_Sporocysts,
+                               count_matrix_TPM_Miracidia,
+                               count_matrix_TPM_Eggs) %>%
+dplyr::group_by(gene_mod, stage) %>%
+dplyr::mutate(TPM_mean = mean(TPM_mean)) %>% # averages isoform info
+dplyr::ungroup() %>%
+dplyr::distinct(gene_mod, stage, .keep_all = T)
+
+################
+
+
+count_matrix_TPM_staged_typed<- count_matrix_TPM_staged %>% 
+dplyr::mutate(type = ifelse(gene_mod %in% inparalogues_genes, "inparalogue",
+                    ifelse(gene_mod %in% smansoni_srod_inparalogues_genes, "man-rod",
+                           ifelse(gene_mod %in% ancient_paralogues_genes, "ancient_duplication",
+                                 ifelse(gene_mod %in% non_duplicated_genes, "non_duplicated", "Else"))))) %>%
+dplyr::filter(type != "Else") # I am removing all the genes that are "Else" because I will use the non-duplicated and ancient duplicated genes as controls 
+
+desired_order <- c("Eggs", "Miracidia", "1d_Sporocysts", "5d_Sporocysts", "32d_Sporocysts", "Cercariae",
+                  "2d_Somule", "26d_Juveniles")
+
+count_matrix_TPM_staged_typed$stage <- factor(
+  count_matrix_TPM_staged_typed$stage,
+  levels = desired_order
+)
+
+
+#######################
+
+
+# Annotate the paralogue pairs and add random genes for control
+
+paralogues_annotated<- rbind(inparalogues, smansoni_srod_inparalogues, ancient_paralogues) %>% # get all groups
+dplyr::select(V1, gene)
+
+count_matrix_TPM_staged_typed_with_group<- left_join(count_matrix_TPM_staged_typed, # annotate expression pattern of all stages with the paralogue pairs
+         paralogues_annotated, by = c("gene_mod" = "gene"),
+                                                     relationship = "many-to-many")
+
+count_matrix_TPM_staged_typed_with_group_random <- count_matrix_TPM_staged_typed_with_group %>% # get the list of genes that are not in a paralogous group 
+  filter(is.na(V1), stage == "Miracidia") # they will have NA for V1. Just picking one stage to get one set of genes - using miracidia because these wil be used for single cell 
+
+set.seed(123)
+n <- min(500, nrow(count_matrix_TPM_staged_typed_with_group_random)) # pick 500 random rows
+
+# Shuffle genes (assuming you have a column called 'gene_mod')
+count_matrix_TPM_staged_typed_with_group_random <- count_matrix_TPM_staged_typed_with_group_random %>%
+  slice_sample(n = n)
+
+# Assign pair IDs
+pair_ids <- rep(1:ceiling(n/2), each = 2)[1:n]
+count_matrix_TPM_staged_typed_with_group_random$pair_ids <- pair_ids
+
+# Now just keep gene_mod, and V1
+count_matrix_TPM_staged_typed_with_group_random_small<- count_matrix_TPM_staged_typed_with_group_random %>%
+dplyr::select(gene_mod, pair_ids)
+
+
+
+count_matrix_TPM_annotated_final<- left_join(count_matrix_TPM_staged_typed_with_group,
+         count_matrix_TPM_staged_typed_with_group_random_small,
+         by = "gene_mod") %>%
+dplyr::mutate(V1 = ifelse(is.na(V1), pair_ids, V1)) %>%
+dplyr::filter(!is.na(V1)) %>%
+dplyr::select(-pair_ids)
+
+# make sure that it is plotted in the best order
+count_matrix_TPM_annotated_final$type <- factor(
+  count_matrix_TPM_annotated_final$type,
+  levels = c("inparalogue", "man-rod","ancient_duplication", "non_duplicated")  # <-- your custom order here
+)
+
+```
+
+
+```{r}
+
+# Plotting expression of duplications over developmental time
+
+TPM_per_stage_plot <- ggplot(count_matrix_TPM_annotated_final,
+       aes(x = stage, y = log(TPM_mean), fill = type)) +
+  geom_boxplot() +
+  scale_fill_discrete(name = NULL,
+                      labels = c("Inparalogues",
+                                 "S.mansoni-S.rodhaini",
+                                 "Ancient paralogues",
+                                "Control")) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 8, angle = 45, hjust = 1),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) + ylab("Log(TPM)")
+
+TPM_per_stage_plot
+
+ggsave("TPM_per_stage_plot.png",
+       TPM_per_stage_plot, 
+       dpi = 300, width = 8, height = 8)
+
+```
+
+```{r}
+
+# Here I am preparing the object to run a model assessing whether there really is a relationship between the duplication age and expression in snail-associated or mammal-associated stages.
+
+
+count_matrix_TPM_annotated_final_simple<- count_matrix_TPM_annotated_final %>%
+         dplyr::filter(stage != "Eggs" & stage != "Cercariae") %>% # removing these stages (see methods)
+         dplyr::mutate(snail_vs_mammal = ifelse(stage == "2d_Somule" | stage == "26d_Juveniles", "Human stage", "Snail stage")) %>%
+         dplyr::mutate(snail_vs_mammal = factor(snail_vs_mammal,
+                           levels = c("Snail stage", "Human stage"))) %>%
+         dplyr::group_by(snail_vs_mammal, gene) %>%
+         dplyr::mutate(TPM_mean_by_stage = mean(TPM_mean)) %>%
+         dplyr::distinct(gene, .keep_all = T) %>%
+  dplyr::arrange(gene) %>%
+  dplyr::mutate(type = case_when(
+    type == "inparalogue" ~ "Inparalogues",
+    type == "man-rod" ~ "S.mansoni-S.rodhaini",
+    type == "ancient_duplication" ~ "Ancient paralogues",
+    type == "non_duplicated" ~ "Control",
+    TRUE ~ type
+  )) %>%
+    dplyr::mutate(type = factor(type, levels = c( # note that I reverse the order so its easier to read
+  "Inparalogues",
+  "S.mansoni-S.rodhaini",
+  "Ancient paralogues",
+  "Control"
+))) %>%
+  dplyr::select(-stage)
+  
+
+
+####
+
+
+# make sure they are factors
+count_matrix_TPM_annotated_final_simple$snail_vs_mammal <- factor(count_matrix_TPM_annotated_final_simple$snail_vs_mammal)
+count_matrix_TPM_annotated_final_simple$type <- factor(count_matrix_TPM_annotated_final_simple$type)
+
+# Set control as the reference for the intercept
+count_matrix_TPM_annotated_final_simple$type <- relevel(factor(count_matrix_TPM_annotated_final_simple$type), ref = "Control")
+
+model_log <- lm(log1p(TPM_mean_by_stage) ~ snail_vs_mammal * type, data=count_matrix_TPM_annotated_final_simple)
+
+summary(model_log)
+anova(model_log)
+
+
+out_file <- file.path(tempdir(), "model_diagnostics.png")
+
+grDevices::png(filename = out_file, width = 2400, height = 2400, res = 300)
+par(mfrow = c(2, 2))
+plot(model_log)
+invisible(dev.off())
+
+
+
+
+p <- autoplot(model_log)
+
+ggsave(
+  "model_diagnostics.png",
+  plot = p,
+  width = 10,
+  height = 10,
+  dpi = 300
+)
+
+
+
+ggplot(
+  count_matrix_TPM_annotated_final_simple,
+  aes(
+    x = snail_vs_mammal,
+    y = log1p(TPM_mean_by_stage),
+    color = type,
+    group = type
+  )
+) +
+  geom_jitter(
+    width = 0.1,
+    alpha = 0.2,
+    size = 1
+  ) +
+  stat_summary(
+    fun = mean,
+    geom = "point",
+    size = 3
+  ) +
+  stat_summary(
+    fun = mean,
+    geom = "line",
+    linewidth = 1
+  ) +
+  theme_classic() +
+  labs(
+    y = "log1p(TPM_mean_by_stage)",
+    x = "Lifecycle stage"
+  )
+
+
+emm <- emmeans(model_log, ~ snail_vs_mammal * type)
+emm_df <- as.data.frame(emm)
+
+cols_named<- c(
+  "Inparalogues"     = "#F8766D",
+  "S.mansoni-S.rodhaini"  = "#7CAE00",
+  "Ancient paralogues"          = "#00BFC4",
+  "Control"   = "#C77CFF"
+)
+
+
+interaction_plot<- ggplot(emm_df, aes(x = snail_vs_mammal, y = emmean, color = type, group = type)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = lower.CL, ymax = upper.CL), width = 0.08, linewidth = 0.6) +
+  theme_classic(base_size = 13) +
+  labs(
+    x = "Lifecycle stage",
+    y = "Predicted log1p(TPM)",
+    color = "Type"
+  )+
+      scale_color_manual(values = cols_named) +
+    theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 16),
+    axis.title = element_text(size = 18), axis.title.x = element_blank(),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+interaction_plot
+
+ggsave("interaction_plot.jpg",interaction_plot,
+       width = 12, height = 8, dpi = 300
+       )
+
+```
+
+```{r}
+
+# Producing the correlation plots of gene expression for duplications of different ages
+
+
+count_matrix_TPM_annotated_final_wide <- count_matrix_TPM_annotated_final %>%
+dplyr::group_by(V1, stage) %>%
+dplyr::mutate(count = n()) %>%
+dplyr::ungroup() %>%
+dplyr::filter(count == 2) %>% # only include groups of 2 genes
+dplyr::select(-count, -gene) %>%
+  dplyr::group_by(V1, stage) %>%
+  dplyr::mutate(gene_num = row_number()) %>%  # number genes within each family/stage
+  pivot_wider(
+    names_from = gene_num,
+    values_from = c(gene_mod, TPM_mean),
+    names_prefix = "gene_"
+  )  %>%
+dplyr::filter(TPM_mean_gene_1 != 0 & TPM_mean_gene_2 != 0) %>%
+dplyr::mutate(ratio = ifelse(TPM_mean_gene_1 == 0, TPM_mean_gene_1/TPM_mean_gene_2, TPM_mean_gene_2/TPM_mean_gene_1)) # Does the order matter in ANY way?
+
+# make sure that it is plotted in the best order
+count_matrix_TPM_annotated_final_wide$type <- factor(
+  count_matrix_TPM_annotated_final_wide$type,
+  levels = c("inparalogue", "man-rod","ancient_duplication", "non_duplicated")  # <-- your custom order here
+)
+
+#######
+
+# for the correlation the decision is to have two assessments. One with all pairwise comparisons (so there will be a bias towards large copy number families), and one with only 1:1 pairs.
+
+count_matrix_TPM_annotated_final_wide_all_pairwise<- count_matrix_TPM_annotated_final_wide
+
+count_matrix_TPM_annotated_final_wide_all_pairwise$type <- factor(
+  count_matrix_TPM_annotated_final_wide_all_pairwise$type,
+  levels = c("inparalogue", "man-rod", "ancient_duplication", "non_duplicated"),            # your current values
+  labels = c("Inparalogues","S.mansoni-clade","Ancient paralogues","Control")
+)
+
+
+# This is 1:1 paralogues ONLY (and the mean of all stages)
+bulk_correlation_plot_one_to_one<- ggplot(count_matrix_TPM_annotated_final_wide_all_pairwise %>%
+         dplyr::group_by(V1) %>%
+         dplyr::mutate(mean_mean_TPM_gene1 = mean(TPM_mean_gene_1)) %>% # This is taking the mean across the stages
+         dplyr::mutate(mean_mean_TPM_gene2 = mean(TPM_mean_gene_2)) %>%
+         dplyr::distinct(V1, .keep_all = T),
+       aes(x = log(mean_mean_TPM_gene1), 
+           y = log(mean_mean_TPM_gene2), 
+           colour = type)) +
+  geom_point() +
+  facet_wrap(~ type) +
+  geom_smooth(method = "lm", se = FALSE, colour = "black") +
+  labs(x = "log(mean TPM of geneA)", y = "log(mean TPM of geneB)") +
+  stat_cor(aes(label = paste0("R = ", round(..r.., 2))),
+           method = "spearman",
+           label.x.npc = "left",
+           label.y.npc = "top",
+           color = "black") + scale_colour_discrete(name = NULL) +
+theme(
+    axis.text.y = element_text(size = 10),
+    axis.text.x = element_text(size = 10),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black"),
+    strip.background = element_blank(),      # <-- removes grey box
+    strip.text = element_text(size = 10)     # optional: adjust facet title text
+)
+
+bulk_correlation_plot_one_to_one
+
+ggsave("bulk_correlation_plot_one_to_one.png",
+       bulk_correlation_plot_one_to_one, 
+       dpi = 300, width = 8, height = 8)
+
+
+
+# Calculate Spearman correlation for each type (just using the same df used for the plot - it doesnt actually matter if I log transform here)
+count_matrix_TPM_annotated_final_wide_all_pairwise %>%
+         dplyr::group_by(V1) %>%
+         dplyr::mutate(mean_mean_TPM_gene1 = mean(TPM_mean_gene_1)) %>% # This is taking the mean across the stages
+         dplyr::mutate(mean_mean_TPM_gene2 = mean(TPM_mean_gene_2)) %>%
+         dplyr::distinct(V1, .keep_all = T) %>%
+  group_by(type) %>%
+  dplyr::summarise(
+    n = n(),
+    rho = cor(mean_mean_TPM_gene1, mean_mean_TPM_gene2, method = "spearman"),
+    p_value = cor.test(
+      mean_mean_TPM_gene1,
+      mean_mean_TPM_gene2,
+      method = "spearman",
+      exact = FALSE
+    )$p.value,
+    .groups = "drop"
+  )
+
+# Now just get the dataframe for supplementary (what I used for the plot)
+write.csv(count_matrix_TPM_annotated_final_wide_all_pairwise %>%
+         dplyr::group_by(V1) %>%
+         dplyr::mutate(mean_mean_TPM_gene1 = mean(TPM_mean_gene_1)) %>% # This is taking the mean across the stages
+         dplyr::mutate(mean_mean_TPM_gene2 = mean(TPM_mean_gene_2)) %>%
+         dplyr::distinct(V1, .keep_all = T) %>%
+           dplyr::select(-stage),
+         "one_to_one_bulk_correlation_df.csv")
+
+
+```
+
+
+
+```{r}
+
+
+
+# Here I am just making a similar correlation plot, but this time not limiting it to 1:1 paralogues
+
+# Build all pairwise gene comparisons within each V1 x stage
+
+pairwise_long <- count_matrix_TPM_annotated_final %>%
+  
+  # Split the data by family (V1) and stage.
+  # For each V1-stage combination, we want to compare every gene to every other gene.
+  dplyr::group_by(V1, stage) %>%
+  
+  
+  # Apply a custom function to each V1-stage group separately.
+  # `.x` is the current group's data.
+  group_modify(~{
+    
+    # Sort genes within the group so the ordering is stable/reproducible.
+    # This does not change the biology, just makes the output consistent.
+    x <- arrange(.x, gene_mod)
+    
+    # Create all unique pairs of row indices:
+    # if there are 3 genes, this gives pairs (1,2), (1,3), (2,3)
+    # if there are 4 genes, this gives (1,2), (1,3), (1,4), (2,3), ...
+    pairs <- combn(seq_len(nrow(x)), 2, simplify = FALSE)
+    
+    # Turn each pair of rows into one output row
+    map_dfr(pairs, function(i) {
+      
+      # Extract the gene names and TPM values for the two genes in this pair
+      g1 <- as.character(x$gene_mod[i[1]])
+      g2 <- as.character(x$gene_mod[i[2]])
+      t1 <- x$TPM_mean[i[1]]
+      t2 <- x$TPM_mean[i[2]]
+      
+      # Force a stable ordering for the pair.
+      # This means the same pair will always be represented as:
+      #   gene_A = alphabetically earlier gene
+      #   gene_B = alphabetically later gene
+      #
+      # This is important because otherwise:
+      #   A vs B and B vs A would look like different pairs.
+      if (g1 <= g2) {
+        tibble(
+          gene_A = g1,      # first gene in the ordered pair
+          gene_B = g2,      # second gene in the ordered pair
+          TPM_A  = t1,      # TPM for gene_A
+          TPM_B  = t2,      # TPM for gene_B
+          type   = x$type[i[1]]  # duplication category for this family
+        )
+      } else {
+        tibble(
+          gene_A = g2,
+          gene_B = g1,
+          TPM_A  = t2,
+          TPM_B  = t1,
+          type   = x$type[i[1]]
+        )
+      }
+    })
+  }) %>%
+  
+  # Remove the grouping structure now that pairwise rows have been created.
+  dplyr::ungroup() %>%
+  
+  # Keep only pairs where both genes have positive TPM values.
+  # This avoids problems when taking logs and also avoids zero-expression pairs.
+  dplyr::filter(TPM_A > 0, TPM_B > 0) %>%
+  
+  # Add transformed values:
+  # - log2(TPM + 1) is often used because TPM values are skewed
+  # - ratio = TPM_B / TPM_A gives the relative expression between the two genes
+  mutate(
+    log_TPM_A = log2(TPM_A + 1),
+    log_TPM_B = log2(TPM_B + 1),
+    ratio = TPM_B / TPM_A
+  )
+
+
+pairwise_long_mean_stage<- pairwise_long %>%
+  dplyr::group_by(gene_A, gene_B) %>%
+  dplyr::mutate(mean_TPM_A = mean(TPM_A))%>%
+  dplyr::mutate(mean_TPM_B = mean(TPM_B)) %>%
+  dplyr::distinct(gene_A, gene_B,mean_TPM_A,mean_TPM_B, type)
+
+
+pairwise_long_mean_stage$type <- factor(
+  pairwise_long_mean_stage$type,
+  levels = c("inparalogue", "man-rod", "ancient_duplication", "non_duplicated"),            # your current values
+  labels = c("Inparalogues","S.mansoni-clade","Ancient paralogues","Control")
+)
+
+bulk_correlation_plot_all_pairwise<- ggplot(pairwise_long_mean_stage,
+       aes(x = log(mean_TPM_A), y = log(mean_TPM_B), colour = type)) + geom_point() + facet_wrap(~type) +
+  geom_smooth(method = "lm", se = FALSE, colour = "black") +
+  labs(x = "log(mean TPM of geneA)", y = "log(mean TPM of geneB)") +
+  stat_cor(aes(label = paste0("R = ", round(..r.., 2))),
+           method = "spearman",
+           label.x.npc = "left",
+           label.y.npc = "top",
+           color = "black") + scale_colour_discrete(name = NULL) +
+theme(
+    axis.text.y = element_text(size = 10),
+    axis.text.x = element_text(size = 10),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black"),
+    strip.background = element_blank(),      # <-- removes grey box
+    strip.text = element_text(size = 10)     # optional: adjust facet title text
+)
+
+bulk_correlation_plot_all_pairwise
+
+ggsave("bulk_correlation_plot_all_pairwise.png",
+       bulk_correlation_plot_all_pairwise, 
+       dpi = 300, width = 8, height = 8)
+
+
+
+# Calculate Spearman correlation for each type (just using the same df used for the plot - it doesnt actually matter if I log transform here)
+
+pairwise_long_mean_stage %>%
+  dplyr::ungroup() %>%
+  dplyr::group_by(type) %>%
+  dplyr::summarise(
+    n = n(),
+    rho = cor(mean_TPM_A, mean_TPM_B, method = "spearman"),
+    p_value = cor.test(
+      mean_TPM_A,
+      mean_TPM_B,
+      method = "spearman",
+      exact = FALSE
+    )$p.value,
+    .groups = "drop"
+  )
+
+# Now just get the dataframe for supplementary (what I used for the plot)
+write.csv(pairwise_long_mean_stage,
+         "all_bulk_correlation_df.csv")
+
+```
+
+```{r}
+# Which are the genes that suddenly drop in expression at the post snail stages from the inparalogue list?
+
+# get a plot with the ratio between the post snail stages / across entire lifecycle
+# Then plot distribution of the ratio If there are clear peaks - use them to define a threshold
+
+count_matrix_TPM_annotated_final_delta_all<- count_matrix_TPM_annotated_final %>%
+dplyr::filter(stage != "Cercariae" & stage != "Eggs") %>% # I am just removing the cercariae to make the interpretation easier - in reality it doesnt change much
+dplyr::mutate(meta_stage = ifelse(stage == "Cercariae" | 
+                           stage == "2d_Somule" | 
+                           stage == "26d_Juveniles", "Post_Snail",
+                           "Snail_Stage")) %>%
+dplyr::group_by(meta_stage, gene_mod) %>%
+dplyr::mutate(meta_stage_mean_TPM = mean(TPM_mean)) %>%
+dplyr::ungroup() %>%
+dplyr::distinct(meta_stage, gene_mod, meta_stage_mean_TPM) %>%
+pivot_wider(
+    names_from = meta_stage,
+    values_from = meta_stage_mean_TPM,
+    names_prefix = "meta_stage_mean_TPM_"
+  ) %>%
+dplyr::mutate(delta = log(meta_stage_mean_TPM_Post_Snail) - log(meta_stage_mean_TPM_Snail_Stage)) %>%
+       dplyr::mutate(ratio = meta_stage_mean_TPM_Post_Snail / (meta_stage_mean_TPM_Post_Snail + meta_stage_mean_TPM_Snail_Stage)) # low values here mean that the expression post snail stages corresponds to a small amount of the total expression
+
+
+count_matrix_TPM_annotated_final_delta<- inner_join(count_matrix_TPM_annotated_final_delta_all, # just keep the inparalogues
+                                                  inparalogues, by = c("gene_mod" = "gene"))
+
+
+count_matrix_TPM_annotated_final_delta_smansoni_srod<- inner_join(count_matrix_TPM_annotated_final_delta_all, # just keep the mansoni-rodhaini
+                                                  smansoni_srod_inparalogues, by = c("gene_mod" = "gene"))
+
+
+count_matrix_TPM_annotated_final_delta_ancient<- inner_join(count_matrix_TPM_annotated_final_delta_all, # just keep the ancient
+                                                  ancient_paralogues, by = c("gene_mod" = "gene"))
+
+count_matrix_TPM_annotated_final_delta_non_duplicated<- count_matrix_TPM_annotated_final_delta_all %>%
+  dplyr::filter(!gene_mod %in% count_matrix_TPM_annotated_final_delta_ancient$gene_mod &
+           !gene_mod %in% count_matrix_TPM_annotated_final_delta_smansoni_srod$gene_mod &
+           !gene_mod %in% count_matrix_TPM_annotated_final_delta$gene_mod)
+
+```
+
+```{r}
+
+
+# Calculate density
+dens <- density(count_matrix_TPM_annotated_final_delta$ratio,
+                na.rm = TRUE)
+
+dens_df <- data.frame(x = dens$x, y = dens$y)
+
+
+# Define function to find local extrema - looking for the local min
+
+find_local_extrema <- function(df, x_col = "x", y_col = "y") {
+  
+  # Sort by x
+  df <- df[order(df[[x_col]]), ]
+  
+  # Change in y between neighbouring points
+  dy <- diff(df[[y_col]])
+  
+  # Indices of local maxima and minima
+  max_i <- which(dy[-length(dy)] > 0 & dy[-1] < 0) + 1
+  min_i <- which(dy[-length(dy)] < 0 & dy[-1] > 0) + 1
+  
+  list(
+    local_max = df[max_i, , drop = FALSE],
+    local_min = df[min_i, , drop = FALSE]
+  )
+}
+
+
+# Identify local extrema
+extrema_inparalogues <- find_local_extrema(dens_df)
+
+# Inspect local minima
+extrema_inparalogues$local_min
+
+# Define cutoffs based on inspection
+snail_cutoff <- 0.33
+mammal_cutoff <- 0.85
+
+snail_y  <- dens_df$y[which.min(abs(dens_df$x - snail_cutoff))]
+mammal_y <- dens_df$y[which.min(abs(dens_df$x - mammal_cutoff))]
+
+ratio_density_inparalogues<- ggplot(dens_df %>%
+       mutate(side = ifelse(x <= snail_cutoff, "A",
+                            ifelse(x >= mammal_cutoff, "B", "C"))),
+       aes(x = x, y = y, fill = side)) +
+  geom_area(alpha = 0.7) +
+
+  geom_segment(aes(x = snail_cutoff, xend = snail_cutoff,
+                   y = 0, yend = snail_y),
+               colour = "black", linewidth = 0.8) +
+
+  geom_segment(aes(x = mammal_cutoff, xend = mammal_cutoff,
+                   y = 0, yend = mammal_y),
+               colour = "black", linewidth = 0.8) +
+theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title.y = element_text(size = 22), axis.title.x = element_text(size = 18),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) +
+  labs(x = "Proportion of expression in mammalian stage", y = "Density", fill = "Expression pattern") +
+  xlim(0,1) +
+geom_line(aes(x = x, y = y),
+          colour = "black",
+          linewidth = 1) + scale_fill_manual(values = c(
+  "A" = "darkblue",
+  "C" = "white",
+  "B" = "darkred"
+)) 
+
+ratio_density_inparalogues
+
+ggsave("ratio_density_inparalogues.png",
+       ratio_density_inparalogues, 
+       dpi = 300, width = 8, height = 8)
+
+```
+
+```{r}
+
+
+dens <- density(count_matrix_TPM_annotated_final_delta_smansoni_srod$ratio, na.rm = TRUE)
+dens_df <- data.frame(x = dens$x, y = dens$y)
+dens_df$side <- ifelse(dens_df$x <= snail_cutoff, "Snail stage specific expression",
+                       "Expression across all stages")
+
+dens_df_mansoni_clade<- dens_df
+
+extrema_mansoni_clade <- find_local_extrema(dens_df_mansoni_clade)
+
+
+#####################################
+
+snail_cutoff <- 0.27
+mammal_cutoff <- 0.85
+
+
+#####################################
+
+
+snail_y  <- dens_df$y[which.min(abs(dens_df$x - snail_cutoff))]
+mammal_y <- dens_df$y[which.min(abs(dens_df$x - mammal_cutoff))]
+
+ratio_density_mansoni_rodhaini<- ggplot(dens_df %>%
+       mutate(side = ifelse(x <= snail_cutoff, "A",
+                            ifelse(x >= mammal_cutoff, "B", "C"))),
+       aes(x = x, y = y, fill = side)) +
+  geom_area(alpha = 0.7) +
+
+  geom_segment(aes(x = snail_cutoff, xend = snail_cutoff,
+                   y = 0, yend = snail_y),
+               colour = "black", linewidth = 0.8) +
+
+  geom_segment(aes(x = mammal_cutoff, xend = mammal_cutoff,
+                   y = 0, yend = mammal_y),
+               colour = "black", linewidth = 0.8) +
+theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title.y = element_text(size = 22), axis.title.x = element_text(size = 18),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) +
+  labs(x = "Proportion of expression in mammalian stage", y = "Density", fill = "Expression pattern") +
+  xlim(0,1) +
+geom_line(aes(x = x, y = y),
+          colour = "black",
+          linewidth = 1) + scale_fill_manual(values = c(
+  "A" = "darkblue",
+  "C" = "white",
+  "B" = "darkred"
+)) 
+
+ratio_density_mansoni_rodhaini
+
+ggsave("ratio_density_mansoni_rodhaini.png",
+       ratio_density_mansoni_rodhaini, 
+       dpi = 300, width = 8, height = 8)
+
+```
+
+```{r}
+
+
+dens <- density(count_matrix_TPM_annotated_final_delta_ancient$ratio, na.rm = TRUE)
+dens_df <- data.frame(x = dens$x, y = dens$y)
+dens_df$side <- ifelse(dens_df$x <= snail_cutoff, "Snail stage specific expression",
+                       "Expression across all stages")
+
+dens_df_ancient<- dens_df
+
+extrema_ancient <- find_local_extrema(dens_df_ancient)
+
+
+
+
+######################################################
+
+snail_cutoff <- 0.16
+mammal_cutoff <- 0.85
+
+######################################################
+
+
+snail_y  <- dens_df$y[which.min(abs(dens_df$x - snail_cutoff))]
+mammal_y <- dens_df$y[which.min(abs(dens_df$x - mammal_cutoff))]
+
+ratio_density_ancient<- ggplot(dens_df %>%
+       mutate(side = ifelse(x <= snail_cutoff, "A",
+                            ifelse(x >= mammal_cutoff, "B", "C"))),
+       aes(x = x, y = y, fill = side)) +
+  geom_area(alpha = 0.7) +
+
+  geom_segment(aes(x = snail_cutoff, xend = snail_cutoff,
+                   y = 0, yend = snail_y),
+               colour = "black", linewidth = 0.8) +
+
+  geom_segment(aes(x = mammal_cutoff, xend = mammal_cutoff,
+                   y = 0, yend = mammal_y),
+               colour = "black", linewidth = 0.8) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title.y = element_text(size = 22), axis.title.x = element_text(size = 18),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) +
+  labs(x = "Proportion of expression in mammalian stage", y = "Density", fill = "Expression pattern") +
+  xlim(0,1) +
+geom_line(aes(x = x, y = y),
+          colour = "black",
+          linewidth = 1) + scale_fill_manual(values = c(
+  "A" = "darkblue",
+  "C" = "white",
+  "B" = "darkred"
+)) 
+
+ratio_density_ancient 
+
+
+ggsave("ratio_density_ancient.png",
+       ratio_density_ancient, 
+       dpi = 300, width = 8, height = 8)
+```
+
+```{r}
+
+
+dens <- density(count_matrix_TPM_annotated_final_delta_non_duplicated$ratio, na.rm = TRUE)
+dens_df <- data.frame(x = dens$x, y = dens$y)
+dens_df$side <- ifelse(dens_df$x <= snail_cutoff, "Snail stage specific expression",
+                       "Expression across all stages")
+
+
+dens_df_not_duplicated<- dens_df
+
+extrema_not_duplicated <- find_local_extrema(dens_df_not_duplicated)
+
+
+snail_cutoff <- 0.28
+mammal_cutoff <- 0.85
+
+
+snail_y  <- dens_df$y[which.min(abs(dens_df$x - snail_cutoff))]
+mammal_y <- dens_df$y[which.min(abs(dens_df$x - mammal_cutoff))]
+
+ratio_density_non_duplicated<- ggplot(dens_df %>%
+       mutate(side = ifelse(x <= snail_cutoff, "A",
+                            ifelse(x >= mammal_cutoff, "B", "C"))),
+       aes(x = x, y = y, fill = side)) +
+  geom_area(alpha = 0.7) +
+
+  geom_segment(aes(x = snail_cutoff, xend = snail_cutoff,
+                   y = 0, yend = snail_y),
+               colour = "black", linewidth = 0.8) +
+
+  geom_segment(aes(x = mammal_cutoff, xend = mammal_cutoff,
+                   y = 0, yend = mammal_y),
+               colour = "black", linewidth = 0.8) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 14),
+    axis.title.y = element_text(size = 22), axis.title.x = element_text(size = 18),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) +
+  labs(x = "Ratio", y = "Density", fill = "Expression pattern") +
+  xlim(0,1) +
+geom_line(aes(x = x, y = y),
+          colour = "black",
+          linewidth = 1) + scale_fill_manual(values = c(
+  "A" = "darkblue",
+  "C" = "white",
+  "B" = "darkred"
+)) 
+
+
+ratio_density_non_duplicated 
+
+
+ggsave("ratio_density_non_duplicated.png",
+       ratio_density_non_duplicated, 
+       dpi = 300, width = 8, height = 8)
+
+
+mammalian_stage_non_duplicated<- count_matrix_TPM_annotated_final_delta_non_duplicated %>%
+filter(ratio > 0.93) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail)) %>%
+  mutate(type = "Non-duplicated")
+
+
+broad_expression_non_duplicated<- count_matrix_TPM_annotated_final_delta_non_duplicated %>%
+filter(ratio <= 0.93 & ratio >= 0.29) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail)) %>%
+  mutate(type = "Non-duplicated")
+
+mollusc_stage_non_duplicated<- count_matrix_TPM_annotated_final_delta_non_duplicated %>%
+filter(ratio <= 0.28) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail)) %>%
+    mutate(type = "Non-duplicated")
+
+write.csv(mollusc_stage_non_duplicated, "mollusc_stage_non_duplicated.csv")
+write.csv(broad_expression_non_duplicated, "broad_expression_non_duplicated.csv")
+write.csv(mammalian_stage_non_duplicated, "mammalian_stage_non_duplicated.csv")
+
+
+```
+
+```{r}
+
+#ggsave("ratio_density_inparalogues.png",
+#       ratio_density_inparalogues, 
+#       dpi = 300, width = 8, height = 8)
+
+#ggsave("ratio_density_mansoni_rodhaini.png",
+#       ratio_density_mansoni_rodhaini, 
+#       dpi = 300, width = 8, height = 8)
+
+#ggsave("ratio_density_ancient.png",
+#       ratio_density_ancient, 
+#       dpi = 300, width = 8, height = 8)
+```
+
+```{r}
+
+dens2<- rbind(count_matrix_TPM_annotated_final_delta %>%
+mutate(type = "Inparalogues"),
+             count_matrix_TPM_annotated_final_delta_ancient %>%
+             mutate(type = "Ancient"),
+             count_matrix_TPM_annotated_final_delta_smansoni_srod %>%
+             mutate(type = "S.mansoni_S.rodhaini"))
+
+#
+
+mammalian_stage_inparalogues<- dens2 %>%
+filter(type == "Inparalogues" & ratio > 0.85) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail))
+
+mammalian_stage_smansoni_rodhaini<- dens2 %>%
+filter(type == "S.mansoni_S.rodhaini" & ratio > 0.85) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail))
+
+mammalian_stage_ancient<- dens2 %>%
+filter(type == "Ancient" & ratio > 0.85) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail))
+
+#
+
+broad_expression_inparalogues<- dens2 %>%
+filter(type == "Inparalogues") %>%
+filter(ratio <= 0.85 & ratio >= 0.34) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail))
+
+broad_expression_smansoni_rodhaini<- dens2 %>%
+filter(type == "S.mansoni_S.rodhaini") %>%
+filter(ratio <= 0.85 & ratio >= 0.28) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail))
+
+broad_expression_ancient<- dens2 %>%
+filter(type == "Ancient") %>%
+filter(ratio <= 0.85 & ratio >= 0.17) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail))
+
+#
+
+mollusc_stage_inparalogues<- dens2 %>%
+filter(type == "Inparalogues" & ratio <= 0.33) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail))
+
+mollusc_stage_smansoni_rodhaini<- dens2 %>%
+filter(type == "S.mansoni_S.rodhaini" & ratio <= 0.27) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail))
+
+mollusc_stage_ancient<- dens2 %>%
+filter(type == "Ancient" & ratio <= 0.16) %>%
+arrange(desc(meta_stage_mean_TPM_Post_Snail))
+
+#
+
+
+length(mammalian_stage_inparalogues$gene_mod) / length(filter(dens2, type == "Inparalogues")$gene_mod)
+length(mammalian_stage_smansoni_rodhaini$gene_mod) / length(filter(dens2, type == "S.mansoni_S.rodhaini")$gene_mod)
+length(mammalian_stage_ancient$gene_mod) / length(filter(dens2, type == "Ancient")$gene_mod)
+
+
+length(mollusc_stage_inparalogues$gene_mod) / length(filter(dens2, type == "Inparalogues")$gene_mod)
+length(mollusc_stage_smansoni_rodhaini$gene_mod) / length(filter(dens2, type == "S.mansoni_S.rodhaini")$gene_mod)
+length(mollusc_stage_ancient$gene_mod) / length(filter(dens2, type == "Ancient")$gene_mod)
+
+```
+
+```{r}
+write.csv(mollusc_stage_inparalogues, "mollusc_stage_inparalogues.csv")
+write.csv(mollusc_stage_smansoni_rodhaini, "mollusc_stage_smansoni_rodhaini.csv")
+write.csv(mollusc_stage_ancient, "mollusc_stage_ancient.csv")
+
+
+write.csv(broad_expression_inparalogues, "broad_expression_inparalogues.csv")
+write.csv(broad_expression_smansoni_rodhaini, "broad_expression_smansoni_rodhaini.csv")
+write.csv(broad_expression_ancient, "broad_expression_ancient.csv")
+
+
+write.csv(mammalian_stage_inparalogues, "mammalian_stage_inparalogues.csv")
+write.csv(mammalian_stage_smansoni_rodhaini, "mammalian_stage_smansoni_rodhaini.csv")
+write.csv(mammalian_stage_ancient, "mammalian_stage_ancient.csv")
+```
+
+```{r}
+# GO analysis
+
+# first get the pfam domains of all genes
+pfam<- read.table("../smansoni_superfamily.tsv", fill = TRUE, sep = "\t", header = F,
+                          quote = "", stringsAsFactors = FALSE) %>%
+filter(V4 == "Pfam")
+
+# making GO annotation table for gene universe
+# Define them as all genes that have GO annotation
+GO_universe_format<- pfam %>%
+  dplyr::filter(grepl("GO:", V14)) %>%
+  tidyr::separate_rows(V14, sep = "\\|") %>%
+  dplyr::group_by(V1) %>%
+  dplyr::summarise(
+    GO_terms = paste(unique(V14), collapse = ", "),
+    .groups = "drop"
+  )
+
+
+#GO_universe_format
+write.table(GO_universe_format, "GO_universe_format.tsv", sep = "\t", col.names = F, row.names = F, quote = FALSE) # making the format for the gene universe
+
+
+geneID2GO = readMappings("GO_universe_format.tsv") # this puts the gene universe into the right format
+gene_all_names = names(geneID2GO)
+geneNames <- names(geneID2GO)
+
+run_GO_analysis<- function(gene_list, type = "BP", name = "NONAME"){
+    
+    data_pfam <- left_join(gene_list, pfam, by = c("Gene" = "V1")) # transcript to transcript
+    
+    myInterestingGenes<- data_pfam$Gene # my list of interest
+
+    geneList <- factor(as.integer(geneNames %in% myInterestingGenes)) # I need to give myInterestingGenes a gene ID rather than transcript ID
+    names(geneList) <- geneNames
+    str(geneList)
+    
+    GOdata <- new("topGOdata", ontology = type, allGenes = geneList,
+              annot = annFUN.gene2GO, gene2GO = geneID2GO, nodeSize = 10) # just note that the annot needs to be annFUN.gene2GO because it is custom
+    resultFis <- runTest(GOdata, algorithm = "classic", statistic = "fisher") #see what is the best test to run
+    Res <- GenTable(GOdata, classicFisher = resultFis, ranksOf = "classicFisher", topNodes = length(resultFis@score)) 
+    Res$classicFisher<- as.numeric(Res$classicFisher)
+    
+      assign(paste0("GO_", type, "_", name), Res, envir = .GlobalEnv)
+      
+      return(GOdata)
+
+}
+
+```
+
+```{r}
+
+plot_GO_terms<- function(GO_results_set, dot_number = 30){
+  
+  # Dot plot where x = -log10(p), y = Term, size = Significant (DE genes in term), color = Annotated
+dot_N <- dot_number
+plotdata_dot <- GO_results_set %>%
+dplyr::filter(classicFisher < 0.05) %>% 
+dplyr::slice(1:dot_N) %>%
+  mutate(Term = factor(Term, levels = rev(Term)))  # so top term at top
+
+GO_terms_plot<- ggplot(plotdata_dot, aes(x = -log(classicFisher), y = Term)) +
+  geom_point(aes(size = Significant, color = Annotated), alpha = 0.8) +
+  scale_size_continuous(name = "Genes in term") +
+  scale_color_continuous(name = "Annotated genes\non term", labels = comma) +
+  labs(x = expression(-log(classicFisher)), y = NULL) +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 9)) + xlab("-log(P-value)")
+
+return(GO_terms_plot)
+
+}
+
+```
+
+
+```{r}
+
+
+run_GO_analysis(mollusc_stage_inparalogues %>%
+                  dplyr::mutate(Gene = paste0(V3, ".1")) %>%
+                  dplyr::distinct(V1, .keep_all = T),
+                type = "BP", name = "mollusc_stage_inparalogues")
+
+run_GO_analysis(mollusc_stage_inparalogues %>%
+                  dplyr::mutate(Gene = paste0(V3, ".1")) %>%
+                  dplyr::distinct(V1, .keep_all = T),
+                type = "MF", name = "mollusc_stage_inparalogues")
+
+run_GO_analysis(mollusc_stage_inparalogues %>%
+                  dplyr::mutate(Gene = paste0(V3, ".1")) %>%
+                  dplyr::distinct(V1, .keep_all = T),
+                type = "CC", name = "mollusc_stage_inparalogues")
+
+#GO_BP_mollusc_stage_inparalogues %>%
+#filter(classicFisher < 0.05)
+
+#GO_CC_mollusc_stage_inparalogues %>%
+#filter(classicFisher < 0.05)
+
+#GO_MF_mollusc_stage_inparalogues %>%
+#filter(classicFisher < 0.05)
+
+
+GO_MF_mollusc_stage_inparalogues_plot<- plot_GO_terms(GO_MF_mollusc_stage_inparalogues)
+
+
+ggsave("GO_MF_mollusc_stage_inparalogues_plot.png",
+       GO_MF_mollusc_stage_inparalogues_plot, 
+       dpi = 300, width = 8, height = 8)
+
+
+```
+
+```{r}
+
+# GO analysis for the mansoni rodhaini would be interesting - but with only 33 paralogue groups its not really possible
+
+
+run_GO_analysis(mollusc_stage_smansoni_rodhaini %>%
+                  mutate(Gene = paste0(V3, ".1")) %>%
+                  distinct(V1, .keep_all = T),
+                type = "MF", name = "mollusc_stage_smansoni_rodhaini")
+
+
+GO_MF_mollusc_stage_smansoni_rodhaini_plot<- plot_GO_terms(GO_MF_mollusc_stage_smansoni_rodhaini)
+
+GO_MF_mollusc_stage_smansoni_rodhaini_plot
+
+# Similar situation with the ancestral duplications (only 32 groups) - but they also show peptidases
+
+run_GO_analysis(mollusc_stage_ancient %>%
+                  mutate(Gene = paste0(V3, ".1")) %>%
+                  distinct(V1, .keep_all = T),
+                type = "MF", name = "mollusc_stage_ancient")
+
+GO_MF_mollusc_stage_ancient_plot<- plot_GO_terms(GO_MF_mollusc_stage_ancient)
+
+GO_MF_mollusc_stage_ancient_plot
+
+
+# 
+
+run_GO_analysis(mammalian_stage_ancient %>%
+                  mutate(Gene = paste0(V3, ".1")) %>%
+                  distinct(V1, .keep_all = T),
+                type = "MF", name = "mammalian_stage_ancient")
+
+GO_MF_mammalian_stage_ancient_plot<- plot_GO_terms(GO_MF_mammalian_stage_ancient)
+
+GO_MF_mammalian_stage_ancient_plot
+
+
+```
+
+```{r}
+
+# I can take the list of biomphalaria infection duplication (made in the Isolating_candidate_duplications_of_interest.R script) and test for GO enrichement
+
+Candidate_biomphalaria_infection_duplications_gene_list_unique<- read.csv("../Candidate_biomphalaria_infection_duplications_gene_list_unique.csv")
+View(Candidate_biomphalaria_infection_duplications_gene_list_unique)
+
+biomphalaria_GO<- run_GO_analysis(Candidate_biomphalaria_infection_duplications_gene_list_unique %>%
+                  mutate(Gene = paste0(gene_name, ".1")) %>%
+                  distinct(gene_name, .keep_all = T),
+                type = "MF", name = "Candidate_biomphalaria_infection_duplications_gene_list_unique")
+
+write.csv(GO_MF_Candidate_biomphalaria_infection_duplications_gene_list_unique,
+          "GO_MF_Candidate_biomphalaria_infection_duplications_gene_list_unique.csv")
+
+GO_MF_Candidate_biomphalaria_infection_duplications_gene_list_unique_plot<- plot_GO_terms(GO_MF_Candidate_biomphalaria_infection_duplications_gene_list_unique)
+
+GO_MF_Candidate_biomphalaria_infection_duplications_gene_list_unique_plot
+
+ggsave("GO_MF_Candidate_biomphalaria_infection_duplications_gene_list_unique_plot.png",
+       GO_MF_Candidate_biomphalaria_infection_duplications_gene_list_unique_plot, 
+       dpi = 300, width = 8, height = 4)
+
+```
+
+
+
+
+
