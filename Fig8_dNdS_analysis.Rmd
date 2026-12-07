@@ -1,0 +1,492 @@
+---
+title: "dNdS_paralogues"
+author: "Simon Kershenbaum"
+date: "2026-03-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Load libraries
+
+```{r }
+library(dplyr)
+library(ggplot2)
+
+```
+
+
+
+```{r, echo=FALSE}
+
+inparalogues<- read.csv("../Inparalogues_Andres_List.csv", header = F) %>% # All inparalogues
+  mutate(gene = sub("_", "-", V3))
+
+smansoni_srod_inparalogues<- read.csv("../Mansoni_Rodhaini_Andres_List.csv", header = F) %>% # All Smansoni-clade duplications
+  mutate(gene = sub("_", "-", V3))
+
+ancient_paralogues<- read.csv("../Ancient_Paralogues_Andres_List.csv", header =F)%>% # All ancient duplciations
+  mutate(gene = sub("_", "-", V3))
+
+# Load mapping of each gene to wether it is snail-stage associated, broadly expressed, or mammal-stage associated
+mollusc_stage_inparalogues<- read.csv("../mollusc_stage_inparalogues.csv")
+mollusc_stage_ancient<- read.csv("../mollusc_stage_ancient.csv")
+mollusc_stage_smansoni_rodhaini<- read.csv("../mollusc_stage_smansoni_rodhaini.csv")
+
+#
+mammalian_stage_inparalogues<- read.csv("../mammalian_stage_inparalogues.csv")
+mammalian_stage_ancient<- read.csv("../mammalian_stage_ancient.csv")
+mammalian_stage_smansoni_rodhaini<- read.csv("../mammalian_stage_smansoni_rodhaini.csv")
+
+#
+
+broad_expression_inparalogues<- read.csv("../broad_expression_inparalogues.csv")
+broad_expression_ancient<- read.csv("../broad_expression_ancient.csv")
+broad_expression_smansoni_rodhaini<- read.csv("../broad_expression_smansoni_rodhaini.csv")
+
+#
+
+mollusc_stage_non_duplicated<- read.csv("../mollusc_stage_non_duplicated.csv")
+broad_expression_non_duplicated<- read.csv("../broad_expression_non_duplicated.csv")
+mammalian_stage_non_duplicated<- read.csv("../mammalian_stage_non_duplicated.csv")
+
+
+# Load the results from the dN/dS analysis (global dN/dS across the entire tree).
+dNdS_global_inparalogues <- read.csv("../Andres_Global_dNdS_inparalogue_groups.csv", header = F) %>%
+mutate(stage = ifelse(V1 %in% mollusc_stage_inparalogues$V1, "SS",
+                      ifelse(V1 %in% mammalian_stage_inparalogues$V1, "HS", "BE"))) %>%
+mutate(dNdS = as.numeric(sub(",", "\\.", V19))) %>%
+    mutate(stage = factor(stage,
+                        levels = c("SS",
+                                   "BE",
+                                   "HS")))
+
+dNdS_global_ancient<- read.csv("../Andres_Global_dNdS_ancient_groups.csv", header = F) %>%
+mutate(stage = ifelse(V1 %in% mollusc_stage_ancient$V1, "SS",
+                      ifelse(V1 %in% mammalian_stage_ancient$V1, "HS", "BE"))) %>%
+mutate(dNdS = as.numeric(sub(",", "\\.", V20)))%>%
+    mutate(stage = factor(stage,
+                        levels = c("SS",
+                                   "BE",
+                                   "HS")))
+
+dNdS_global_smansoni_rodhaini<- read.csv("../Andres_Global_dNdS_smansoni_rodhaini_groups.csv", header = F) %>%
+mutate(stage = ifelse(V1 %in% mollusc_stage_smansoni_rodhaini$V1, "SS",
+                      ifelse(V1 %in% mammalian_stage_smansoni_rodhaini$V1, "HS", "BE"))) %>%
+  mutate(dNdS = as.numeric(sub(",", "\\.", V20)))%>%
+    mutate(stage = factor(stage,
+                        levels = c("SS",
+                                   "BE",
+                                   "HS")))
+
+
+
+
+# Load the pairwise dN/dS values between paralogues 
+Pairwise_dNdS_between_inparalogues<- read.csv("../Pairwise_dNdS_between_inparalogues.csv") %>%
+  mutate(dNdS = as.numeric(sub(",", "\\.", omega))) %>%
+  mutate(dS_numeric = as.numeric(sub(",", "\\.", dS))) %>%
+  mutate(type = "Inparalogues") %>%
+  filter(!is.na(dS_numeric))
+
+Pairwise_dNdS_between_smansoni_rodhaini_paralogues<- read.csv("../Pairwise_dNdS_between_smansoni_rodhaini_paralogues.csv")%>%
+  mutate(dNdS = as.numeric(sub(",", "\\.", omega))) %>%
+  mutate(dS_numeric = as.numeric(sub(",", "\\.", dS))) %>%
+  mutate(type = "S.mansoni-S.rodhaini")%>%
+  filter(!is.na(dS_numeric))
+
+Pairwise_dNdS_between_ancient_paralogues<- read.csv("../Pairwise_dNdS_between_ancient_paralogues.csv")%>%
+  mutate(dNdS = as.numeric(sub(",", "\\.", omega))) %>%
+  mutate(dS_numeric = as.numeric(sub(",", "\\.", dS))) %>%
+  mutate(type = "Ancient paralogues")%>%
+  filter(!is.na(dS_numeric))
+```
+
+```{r}
+
+
+dNdS_global_all<- rbind(dplyr::select(dNdS_global_inparalogues, c("dNdS", "stage")),
+                        dplyr::select(dNdS_global_smansoni_rodhaini, c("dNdS", "stage")),
+                        dplyr::select(dNdS_global_ancient, c("dNdS", "stage")))
+
+pairwise.wilcox.test(
+  x = dNdS_global_all$dNdS,
+  g = dNdS_global_all$stage,
+  p.adjust.method = "BH"   # or "bonferroni", "holm", etc.
+)
+
+dNdS_global_all_boxplot<- ggplot(dNdS_global_all,
+       aes(x = stage,
+           y = dNdS,
+           fill = stage)) + 
+  geom_boxplot(alpha = 0.7) + 
+  geom_point(position = position_jitter(), alpha = 0.5) +
+  theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 14),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black")) +
+ylab("dN/dS") + 
+  scale_fill_manual(values = c(
+  "SS" = "darkblue",
+  "BE" = "white",
+  "HS" = "darkred"
+)) 
+
+dNdS_global_all_boxplot
+
+ggsave("dNdS_global_all_boxplot.png",
+       dNdS_global_all_boxplot, 
+       dpi = 300, width = 6, height = 6)
+```
+
+```{r}
+
+dNdS_global_all_duplication_annotated<- rbind(dplyr::select(dNdS_global_inparalogues, c("dNdS", "stage", "V1")) %>%
+                                                mutate(duplication = "Inparalogues"),
+                        dplyr::select(dNdS_global_smansoni_rodhaini, c("dNdS", "stage", "V1"))%>%
+                                                mutate(duplication = "S.mansoni-S.rodhaini"),
+                        dplyr::select(dNdS_global_ancient, c("dNdS", "stage", "V1"))%>%
+                                                mutate(duplication = "Ancient paralogues")) %>%
+      mutate(duplication = factor(duplication,
+                        levels = c("Inparalogues",
+                                   "S.mansoni-S.rodhaini",
+                                   "Ancient paralogues")))
+
+dNdS_global_all_duplication_annotated_boxplot<- ggplot(dNdS_global_all_duplication_annotated,
+       aes(x = duplication,
+           y = dNdS,
+           fill = duplication)) + 
+  geom_boxplot(alpha = 0.7) + 
+  geom_point(position = position_jitter(), alpha = 0.5) +
+  theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 10),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black")) +
+ylab("dN/dS") + scale_fill_manual(values = c(
+    "Inparalogues" = "#F8766D",
+    "S.mansoni-S.rodhaini" = "#00BA38",
+    "Ancient paralogues" = "#00BFC4"
+)) 
+
+dNdS_global_all_duplication_annotated_boxplot
+
+pairwise.wilcox.test(
+  x = dNdS_global_all_duplication_annotated$dNdS,
+  g = dNdS_global_all_duplication_annotated$duplication,
+  p.adjust.method = "BH"   # or "bonferroni", "holm", etc.
+)
+
+ggsave("dNdS_global_all_duplication_annotated_boxplot.png",
+       dNdS_global_all_duplication_annotated_boxplot, 
+       dpi = 300, width = 6, height = 6)
+```
+
+```{r}
+plexin_subtelomeric_paper_sup_fig9<- read.csv("../plexin_containing_subtelomeric_domain_paper.csv") %>%
+  mutate(gene = sub("\\..", "", plextrin_containing)) %>%
+  distinct(gene) %>%
+  mutate(duplication = ifelse(gene %in% inparalogues$V3, "Inparalogues",
+                              ifelse(gene %in% smansoni_srod_inparalogues$V3, "S.mansoni-S.rodhaini",
+                                     ifelse(gene %in% ancient_paralogues$V3, "Ancient paralogues", "Non-duplicated")))) %>%
+        mutate(duplication = factor(duplication,
+                        levels = c("Inparalogues",
+                                   "S.mansoni-S.rodhaini",
+                                   "Ancient paralogues",
+                                   "Non-duplicated")))
+  
+
+ggplot(plexin_subtelomeric_paper_sup_fig9,
+       aes(x = duplication, fill = duplication)) + geom_bar(alpha = 0.5) +
+    theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 10),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black"))+ scale_fill_manual(values = c(
+    "Inparalogues" = "#F8766D",
+    "S.mansoni-S.rodhaini" = "#00BA38",
+    "Ancient paralogues" = "#00BFC4",
+    "Non-duplicated" = "#C77CFF"
+)) + scale_x_discrete(drop = FALSE)
+
+
+# Load the non-duplicated dNdS
+# Check if they are snail stage specific
+# check dNdS of all plexins by either expression stage or duplication type
+  
+all_duplications_gene_name_and_homology_group<- rbind(dplyr::select(inparalogues, c("V1", "V3")) %>%
+                                                mutate(duplication = "Inparalogues"),
+                                                dplyr::select(smansoni_srod_inparalogues, c("V1", "V3")) %>%
+                                                mutate(duplication = "S.mansoni-S.rodhaini"),
+                                                dplyr::select(ancient_paralogues, c("V1", "V3")) %>%
+                                                mutate(duplication = "Ancient"))
+
+plexin_homology_groups<- inner_join(all_duplications_gene_name_and_homology_group,
+                                    plexin_subtelomeric_paper_sup_fig9,
+                                    by = c("V3" = "gene"))
+
+
+ggplot(dNdS_global_all_duplication_annotated %>%
+         filter(duplication == "Inparalogues" | duplication == "S.mansoni-S.rodhaini") %>% # limit to groups with plexin duplications
+         mutate(plexin = ifelse(V1 %in% plexin_homology_groups$V1, "Plexin", "Other")),
+       aes(x = plexin,
+           y = dNdS)) + 
+  geom_boxplot(alpha = 0.7) + 
+  geom_point(position = position_jitter()) +
+  theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 14),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black")) +
+ylab("dN/dS")
+
+View(dNdS_global_all_duplication_annotated)
+
+```
+
+# Now I want to look at the pairwise dNdS and dS values
+
+```{r}
+
+
+
+Pairwise_dNdS_between_paralogues_all<- rbind(Pairwise_dNdS_between_inparalogues,
+                                             Pairwise_dNdS_between_smansoni_rodhaini_paralogues,
+                                             Pairwise_dNdS_between_ancient_paralogues) %>%
+  mutate(type = factor(type,
+                        levels = c("Inparalogues",
+                                   "S.mansoni-S.rodhaini",
+                                   "Ancient paralogues")))
+
+dS_between_paralogues<- ggplot(Pairwise_dNdS_between_paralogues_all,
+       aes(x = type, y = log(dS_numeric), fill = type)) + geom_boxplot(alpha = 0.7) +
+  theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 10),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black")) + geom_point(position = position_jitter(), alpha = 0.1) +
+  scale_fill_manual(values = c(
+    "Inparalogues" = "#F8766D",
+    "S.mansoni-S.rodhaini" = "#00BA38",
+    "Ancient paralogues" = "#00BFC4",
+    "Non-duplicated" = "#C77CFF"
+)) + ylab("Log(dS)")
+
+dS_between_paralogues
+
+pairwise.wilcox.test(Pairwise_dNdS_between_paralogues_all$dS_numeric,
+                     Pairwise_dNdS_between_paralogues_all$type,
+                     p.adjust.method = "none")
+
+
+#
+
+mollusc_stages<- rbind(mollusc_stage_inparalogues %>%
+                         dplyr::select(V1),
+                       mollusc_stage_ancient %>%
+                         dplyr::select(V1),
+                       mollusc_stage_smansoni_rodhaini %>%
+                         dplyr::select(V1))
+
+mammal_stages<- rbind(mammalian_stage_inparalogues %>%
+                         dplyr::select(V1),
+                       mammalian_stage_ancient %>%
+                         dplyr::select(V1),
+                       mammalian_stage_smansoni_rodhaini %>%
+                         dplyr::select(V1))
+
+Pairwise_dNdS_between_paralogues_all_expression_stage<- Pairwise_dNdS_between_paralogues_all %>%
+  mutate(stage = ifelse(Cluster %in% mollusc_stages$V1, "SS",
+                        ifelse(Cluster %in% mammal_stages$V1, "HS", "BE"))) %>%
+    mutate(stage = factor(stage,
+                        levels = c("SS",
+                                   "BE",
+                                   "HS")))
+    
+
+dS_between_paralogues_by_expression_stage<- ggplot(Pairwise_dNdS_between_paralogues_all_expression_stage,
+       aes(x = stage, y = log(dS_numeric), fill = type)) + geom_boxplot(alpha = 0.7) +
+    theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 14),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black")) + geom_point(position = position_jitter(), alpha = 0.1) +
+  scale_fill_manual(values = c(
+    "Inparalogues" = "#F8766D",
+    "S.mansoni-S.rodhaini" = "#00BA38",
+    "Ancient paralogues" = "#00BFC4",
+    "Non-duplicated" = "#C77CFF"
+)) + ylab("Log(dS)")
+
+dS_between_paralogues_by_expression_stage
+
+
+dNdS_between_paralogues_by_expression_stage_and_type<- ggplot(Pairwise_dNdS_between_paralogues_all_expression_stage %>% ## NOTE that this analysis is not limited to groups with only two paralogues (ie the results might be explained by high copy number groups driving higher dN/dS values - so we need to discuss this. The reason I dont limit to a strict pairwise comparison is that there are too few groups with only two copies that also have high enough dS values - although this is suprising for the ancient paralogues)
+         #group_by(Cluster) %>%
+         #filter(n() == 2) %>% 
+         #ungroup() %>% 
+         filter(dS_numeric > 0.1 & dS_numeric != 99) %>%
+         mutate(dNdS = ifelse(dNdS > 2, 2, dNdS)), # limit dNdS values to 2
+       aes(x = stage, y = dNdS, fill = type)) + geom_boxplot(alpha = 0.7) +
+    theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 14),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black")) + geom_point(position = position_jitter(), alpha = 0.1) +
+  scale_fill_manual(values = c(
+    "Inparalogues" = "#F8766D",
+    "S.mansoni-S.rodhaini" = "#00BA38",
+    "Ancient paralogues" = "#00BFC4",
+    "Non-duplicated" = "#C77CFF"
+)) + ylab("Pairwise dN/dS in S.mansoni")
+
+dNdS_between_paralogues_by_expression_stage_and_type
+
+dNdS_between_paralogues_by_expression_stage<- ggplot(Pairwise_dNdS_between_paralogues_all_expression_stage %>% ## NOTE that this analysis is not limited to groups with only two paralogues (ie the results might be explained by high copy number groups driving higher dN/dS values - so we need to discuss this. The reason I dont limit to a strict pairwise comparison is that there are too few groups with only two copies that also have high enough dS values - although this is suprising for the ancient paralogues)
+         #group_by(Cluster) %>%
+         #filter(n() == 2) %>% 
+         #ungroup() %>% 
+         filter(dS_numeric > 0.1 & dS_numeric != 99) %>%
+         mutate(dNdS = ifelse(dNdS > 2, 2, dNdS)), # limit dNdS values to 2
+       aes(x = stage, y = dNdS, fill = stage)) + geom_boxplot(alpha = 0.7) +
+    theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 14),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black")) + geom_point(position = position_jitter(), alpha = 0.1) +
+  scale_fill_manual(values = c(
+  "SS" = "darkblue",
+  "BE" = "white",
+  "HS" = "darkred"
+))  + ylab("Pairwise dN/dS in S.mansoni")
+
+
+Pairwise_dNdS_between_paralogues_all_expression_stage_mean_df<- Pairwise_dNdS_between_paralogues_all_expression_stage %>% ## NOTE that this analysis is not limited to groups with only two paralogues (ie the results might be explained by high copy number groups driving higher dN/dS values - so we need to discuss this. The reason I dont limit to a strict pairwise comparison is that there are too few groups with only two copies that also have high enough dS values - although this is suprising for the ancient paralogues). But what I do instead here is take the mean pairwise dNdS.
+         filter(dS_numeric > 0.1 & dS_numeric != 99) %>%
+         mutate(dNdS = ifelse(dNdS > 2, 2, dNdS)) %>%
+         group_by(Cluster) %>%
+         mutate(mean_dnds = mean(dNdS)) %>%
+       distinct(Cluster, mean_dnds, stage, type)
+
+
+dNdS_between_paralogues_by_expression_stage_mean_plot<- ggplot(Pairwise_dNdS_between_paralogues_all_expression_stage_mean_df, 
+       aes(x = stage, y = mean_dnds, fill = stage)) + geom_boxplot(alpha = 0.7) +
+    theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 14),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black")) + geom_point(position = position_jitter(), alpha = 0.1) +
+  scale_fill_manual(values = c(
+  "SS" = "darkblue",
+  "BE" = "white",
+  "HS" = "darkred"
+))  + ylab("Mean pairwise dN/dS in S.mansoni")
+
+
+
+pairwise.wilcox.test(Pairwise_dNdS_between_paralogues_all_expression_stage_mean_df$mean_dnds,
+                     Pairwise_dNdS_between_paralogues_all_expression_stage_mean_df$stage,
+                     p.adjust.method = "BH")
+
+
+ggplot(Pairwise_dNdS_between_paralogues_all_expression_stage_mean_df, 
+       aes(x = stage, y = mean_dnds, fill = type)) + geom_boxplot(alpha = 0.7) +
+    theme(axis.text.y = element_text(size = 14),
+        axis.text.x = element_text(size = 14),
+        axis.title.y = element_text(size = 18),
+        axis.title.x = element_blank(),
+        legend.position = "none",
+        panel.background = element_blank(),
+        axis.line = element_line(color = "black")) + geom_point(position = position_jitter(), alpha = 0.1) +
+  scale_fill_manual(values = c(
+    "Inparalogues" = "#F8766D",
+    "S.mansoni-S.rodhaini" = "#00BA38",
+    "Ancient paralogues" = "#00BFC4",
+    "Non-duplicated" = "#C77CFF"
+)) + ylab("Pairwise dN/dS in S.mansoni")
+
+    
+ggsave("dS_between_paralogues.png",
+       dS_between_paralogues, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("dS_between_paralogues_by_expression_stage.png",
+       dS_between_paralogues_by_expression_stage, 
+       dpi = 300, width = 6, height = 6)
+
+
+ggsave("dNdS_between_paralogues_by_expression_stage_and_type.png",
+       dNdS_between_paralogues_by_expression_stage_and_type, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("dNdS_between_paralogues_by_expression_stage.png",
+       dNdS_between_paralogues_by_expression_stage, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("dNdS_between_paralogues_by_expression_stage_mean_plot.png",
+       dNdS_between_paralogues_by_expression_stage_mean_plot, 
+       dpi = 300, width = 6, height = 6)
+
+
+```
+
+```{r}
+Pairwise_dNdS_between_paralogues_all_expression_stage_for_stats_SS<- Pairwise_dNdS_between_paralogues_all_expression_stage %>% 
+         filter(dS_numeric > 0.1 & dS_numeric != 99) %>%
+  #mutate(dNdS = ifelse(dNdS > 2, 2, dNdS)) %>%
+  filter(stage == "SS")
+
+Pairwise_dNdS_between_paralogues_all_expression_stage_for_stats_BE<- Pairwise_dNdS_between_paralogues_all_expression_stage %>% 
+         filter(dS_numeric > 0.1 & dS_numeric != 99) %>%
+  #mutate(dNdS = ifelse(dNdS > 2, 2, dNdS)) %>%
+  filter(stage == "BE")
+
+Pairwise_dNdS_between_paralogues_all_expression_stage_for_stats_HS<- Pairwise_dNdS_between_paralogues_all_expression_stage %>% 
+         filter(dS_numeric > 0.1 & dS_numeric != 99) %>%
+  #mutate(dNdS = ifelse(dNdS > 2, 2, dNdS)) %>%
+  filter(stage == "HS")
+
+
+pairwise.wilcox.test(Pairwise_dNdS_between_paralogues_all_expression_stage_for_stats_SS$dNdS,
+                     Pairwise_dNdS_between_paralogues_all_expression_stage_for_stats_SS$type,
+                     p.adjust.method = "none")
+
+
+pairwise.wilcox.test(Pairwise_dNdS_between_paralogues_all_expression_stage_for_stats_BE$dNdS,
+                     Pairwise_dNdS_between_paralogues_all_expression_stage_for_stats_BE$type,
+                     p.adjust.method = "none")
+
+pairwise.wilcox.test(Pairwise_dNdS_between_paralogues_all_expression_stage_for_stats_HS$dNdS,
+                     Pairwise_dNdS_between_paralogues_all_expression_stage_for_stats_HS$type,
+                     p.adjust.method = "none")
+
+
+
+```
+
+
+
+
+
+
