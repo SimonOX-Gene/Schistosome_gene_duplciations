@@ -1,0 +1,1742 @@
+---
+title: "Plotting_gene_expression_duplications"
+author: "Simon Kershenbaum"
+date: "2026-03-17"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Libraries
+
+```{r Libraries, echo=FALSE}
+library(plyr)   # for mapvalues (or use dplyr::recode)
+library(Matrix)
+library(dplyr)
+library(Seurat)
+library(ggplot2)
+library(tidyr)
+library(patchwork)
+library(ggpubr)
+library(SingleCellExperiment)
+library(viridis)
+library(pheatmap)
+
+library(MASS)
+library(bestNormalize)
+library(emmeans)
+library(car)
+
+library(ggfortify)
+
+
+
+```
+
+## Load data
+
+```{r Load, echo=FALSE}
+
+merged<- readRDS("../merged_integrated.rds")
+
+merged.markers<- read.csv("../merged.markers.csv")
+
+#
+
+inparalogues<- read.csv("../Inparalogues_Andres_List.csv", header = F) %>%
+  mutate(gene = sub("_", "-", V3))
+
+smansoni_srod_inparalogues<- read.csv("../Mansoni_Rodhaini_Andres_List.csv", header = F) %>%
+  mutate(gene = sub("_", "-", V3))
+
+ancient_paralogues<- read.csv("../Ancient_Paralogues_Andres_List.csv", header =F)%>%
+  mutate(gene = sub("_", "-", V3))
+
+inparalogues_genes<- inparalogues$gene
+smansoni_srod_inparalogues_genes<- smansoni_srod_inparalogues$gene
+
+ancient_paralogues_genes<- ancient_paralogues$gene
+
+#
+
+sporocyst<- readRDS("../Sporocyst/sporocysts_new.rds") ###################################################################################################################################################################### NEW
+sporocyst$seurat_clusters<- Idents(sporocyst)
+
+somule<- readRDS("../merged_preintegration_2day_somule.rds")
+
+mollusc_stage_inparalogues<- read.csv("../mollusc_stage_inparalogues.csv")
+mollusc_stage_ancient<- read.csv("../mollusc_stage_ancient.csv")
+mollusc_stage_smansoni_rodhaini<- read.csv("../mollusc_stage_smansoni_rodhaini.csv")
+
+#
+
+mammalian_stage_inparalogues<- read.csv("../mammalian_stage_inparalogues.csv")
+mammalian_stage_ancient<- read.csv("../mammalian_stage_ancient.csv")
+mammalian_stage_smansoni_rodhaini<- read.csv("../mammalian_stage_smansoni_rodhaini.csv")
+
+#
+
+broad_expression_inparalogues<- read.csv("../broad_expression_inparalogues.csv")
+broad_expression_ancient<- read.csv("../broad_expression_ancient.csv")
+broad_expression_smansoni_rodhaini<- read.csv("../broad_expression_smansoni_rodhaini.csv")
+
+# Use markers from the literature to assess the identity of cell clusters
+literature_markers<- read.csv("../single_cell_markers_literature.csv") %>%
+  mutate(gene = sub("_", "-", marker_smp))
+```
+
+```{r}
+# plot
+Mirracidia_UMAP<- DimPlot(
+  merged,
+  reduction = "umap",
+  label = TRUE,
+  label.size = 2.5   # smaller text (default is 5)
+) +
+  theme(legend.position = "none")
+
+ggsave("Mirracidia_UMAP.png",
+       Mirracidia_UMAP,
+       width = 6, height = 6, dpi = 300)
+
+
+```
+
+
+
+```{r Rename_clusters_Miracidia, echo=FALSE}
+
+#potential_markers<- left_join(merged.markers,
+#                             literature_markers,
+#                             by = "gene", relationship = "many-to-many")
+
+#potential_markers %>%
+#filter(cluster == 22) %>%
+#filter(!is.na(Broad_cell_type))
+
+# NOTE ABOUT TEGUMENT ; Since the largest tegument cluster in the miracidia (previously called tegument 1), corresponds to the second tegument cluster in the sporocyst, I am renaming the miracidia tegument 1 cluster as tegument SS1 (stands for snail stage 1) and will change the naming in the sporocyst mapping to correspond.
+
+# mapping for only some clusters
+mapping <- c("0" = "Stem", # Histone 2A. P53 top marker.
+             "1" = "Stem", # H2A. Top marker is Smp_349610 - validated stem cells on https://schisto.xyz/explore/
+             "2" = "Stem", # Histone 2A. P53 top marker.
+             "3" = "Muscle", # actin2, troponin. top marker is Smp_179810 (another troponin) - validated stem cells on https://schisto.xyz/explore/
+            "4" = "Stem", # H2A, nanos2
+            "5" = "Neuron", #  top known marker is cpx. Key markers that have low expression in the rest of the cluster are neuronal markers (Smp_137750 and Smp_200440 - verified on  https://schisto.xyz/explore/ to be a neural marker at the miracidia stage)
+            "6" = "Neuron", # 7b2
+            "7" = "Muscle", # troponin
+            "8" = "Neuron", # cpx and top markers are specific to neurons on https://schisto.xyz/explore/ (Smp_319480)
+            "9" = "Parenchyma", # Smp-046630 and clear parenchyma expression of top marker on https://schisto.xyz/explore/ (Smp_337250)
+            "10" = "Stem", # H2A
+             "11" = "Stem", # H2A and others
+             "12" = "Other", # Flame cells (sialidase)
+             "13" = "Parenchyma", # CathepsinB. But also Smp_191970 clearly shows parenchymal specific expression on https://schisto.xyz/explore/ 
+            "14" = "Stem", # H2A
+            "15" = "Neuron", # 7b2
+             "16" = "Muscle", # Wnts and troponin. top marker is notum (and shows clear muscle specific expression on  https://schisto.xyz/explore/ )
+            "17" = "Tegument MS1",  # fimbrin + top marker Smp_349750 shows clear tegumental expression on https://schisto.xyz/explore/
+            "18" = "Other", # Unclear markers 
+             "19" = "Neuron", # gnai 7b2
+             "20" = "Neuron", # 7b2
+            "21" = "Stem", # fgfrA / fgfrB + Smp_142820 is stem specific
+            "22" = "Tegument MS2", # fimbrin and top marker is Meg6 (can see tegument specific expression of Smp_163710 on https://schisto.xyz/explore/)
+            "23" = "Other", # less nanos2 as marker? 
+            "24" = "Neuron", # 7b2
+            "25" = "Neuron", # both top markers (Smp_150640 and Smp_180350) are in a subset of neural cells on  https://schisto.xyz/explore/
+             "26" = "Neuron") # Thrombospondin
+
+
+# current cluster levels (character)
+current_levels <- levels(Idents(merged))
+
+# build new levels vector (same length/order as current_levels)
+new_levels <- sapply(current_levels, function(x) {
+  if (x %in% names(mapping)) mapping[[x]] else x
+}, USE.NAMES = FALSE)
+
+# assign the new levels
+levels(Idents(merged)) <- new_levels
+
+# plot
+DimPlot(
+  merged,
+  reduction = "umap",
+  label = TRUE,
+  label.size = 2.5   # smaller text (default is 5)
+) +
+  theme(legend.position = "none")
+
+
+
+```
+```{r Define_function_to_assess_expression_level, echo=FALSE}
+
+
+# Here I am just building a function that will plot out the violin plots for the module score for gene sets of interest (duplications of different ages)
+
+score_addmodulescore_simple_avg <- function(seurat_obj,
+                                        genes,
+                                        map = mapping, map_yes_no = TRUE, alpha_p = 0.05) {
+  
+ score_name <- deparse(substitute(genes)) # saves a name for the gene set
+
+    
+   # keep only genes present in the object
+    genes <- intersect(genes, rownames(seurat_obj)) 
+    
+  # all other genes = controls
+  all_genes <- rownames(seurat_obj)
+  control_genes <- setdiff(all_genes, genes)
+    
+    # set number of control genes:
+  control_number <- length(genes)
+    
+  # AddModuleScore requires a *list* of gene sets
+  seurat_obj <- AddModuleScore(
+    object = seurat_obj,
+    features = list(genes),
+    ctrl = control_number,   # number of control genes to sample
+    name = score_name
+  )
+  
+  # By Seurat convention, this creates column "Score1"
+  score_col <- paste0(score_name, "1")
+  
+  # Plots
+   
+feat <- score_col
+vals <- seurat_obj[[feat]][,1]
+
+    p1 <- FeaturePlot(seurat_obj, features = feat) +
+scale_color_viridis_c(option = "magma") 
+    
+  p2 <- VlnPlot(seurat_obj, features = score_col, alpha = alpha_p)
+    
+
+ p2_orig_clusters <- VlnPlot(seurat_obj, features = score_col, group.by = "seurat_clusters")
+
+      
+    # Extract metadata
+seurat_metadata <- seurat_obj@meta.data
+
+    if(map_yes_no == TRUE){
+seurat_metadata$seurat_clusters <- as.character(seurat_metadata$seurat_clusters)
+
+seurat_metadata$broad_tissue <- map[seurat_metadata$seurat_clusters]
+    }
+    else{
+        seurat_metadata$broad_tissue <- seurat_metadata$seurat_clusters
+    }
+    
+    
+    # Average expression plots:
+
+expr <- tryCatch(
+  GetAssayData(seurat_obj, assay = "RNA", layer = "data"),
+  error = function(e) stop("Could not get assay data: ", e$message)
+)
+
+  # check which genes are present
+  present_genes <- intersect(genes, rownames(expr)) 
+  missing_genes <- setdiff(genes, present_genes)
+
+  if(length(missing_genes) > 0){
+    warning("The following genes were NOT found in the assay and will be ignored: ",
+            paste(missing_genes, collapse = ", "))
+  }
+  if(length(present_genes) == 0) stop("None of the provided genes were found in the assay. Check gene names/case/IDs.")
+
+  # subset safely
+  expr_mat <- expr[present_genes, , drop = FALSE] # only use the genes that are present (avoids errors "subscript out of bounds")
+
+  # compute average per cell
+  avg_per_cell <- Matrix::colMeans(expr_mat)
+
+  # add to metadata (overwrite if exists)
+  seurat_obj$avg_gene_set <- avg_per_cell
+
+  # create plots (FeaturePlot will use embeddings available, e.g., "umap")
+  avg_expression_umap_plot <- FeaturePlot(seurat_obj, features = "avg_gene_set") + theme(plot.title = element_blank()) +
+scale_color_viridis_c(option = "magma") 
+  avg_expression_violin_plot <- VlnPlot(seurat_obj,
+                                        features = "avg_gene_set") + theme(plot.title = element_blank())
+                   
+                   
+  avg_expression_violin_plot_by_orig_clusters <- VlnPlot(seurat_obj,
+                                        features = "avg_gene_set", group.by = "seurat_clusters") + theme(plot.title = element_blank())
+  
+  
+  # add dot plot
+  dotplot<- DotPlot(seurat_obj,
+                    features = genes) +
+  RotatedAxis() + # rotates x labels (clusters) 
+     theme_minimal() + theme(axis.text.y = element_text(size = 6)) +
+     labs(x = "Cluster",
+          y = "Gene",
+          color = "Avg expression",
+          size = "% expressed") + coord_flip() +
+    theme(
+    axis.text.y = element_text(size = 5),
+    axis.text.x = element_text(angle = 90, hjust = 1, size = 12),
+    axis.title = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+                   
+
+
+    
+  return(list(
+    seurat_obj = seurat_obj,
+    feature_plot = p1,
+    violin_plot = p2,
+      violin_plot_orig_clusters = p2_orig_clusters,
+      seurat_metadata = seurat_metadata,
+      avg_expression_umap_plot = avg_expression_umap_plot,
+      avg_expression_violin_plot = avg_expression_violin_plot, 
+      avg_expression_violin_plot_by_orig_clusters = avg_expression_violin_plot_by_orig_clusters,
+    dotplot= dotplot
+  ))
+}
+
+#saveRDS(score_addmodulescore_simple_avg, "score_addmodulescore_simple_avg.rds")
+
+```
+
+
+
+```{r Assess_miracidia_expression, echo=FALSE}
+
+merged_subset <- subset(merged, idents = "Other", invert = TRUE) # just remove cells that didnt correspond to Muscle, Neuron, Parenchyma, Stem, or Tegument
+
+Idents(merged_subset) <- factor(
+  Idents(merged_subset),
+  levels = c("Muscle", "Neuron", "Parenchyma", "Stem", "Tegument MS1", "Tegument MS2")
+)
+
+# Running the function for gene duplications of different ages
+mollusc_stage_inparalogues_out_no_map<- score_addmodulescore_simple_avg(merged_subset,
+                                                             filter(inparalogues,
+                                          V1 %in% mollusc_stage_inparalogues$V1)$gene,
+                                                            map_yes_no = FALSE)
+
+
+mollusc_stage_smansoni_rodhaini_out_no_map<- score_addmodulescore_simple_avg(merged_subset,
+                                                                  filter(smansoni_srod_inparalogues,
+                                          V1 %in% mollusc_stage_smansoni_rodhaini$V1)$gene,
+                                                                 map_yes_no = FALSE)
+
+mollusc_stage_ancient_out_no_map<- score_addmodulescore_simple_avg(merged_subset,
+                                                        filter(ancient_paralogues,
+                                          V1 %in% mollusc_stage_ancient$V1)$gene,
+                                                        map_yes_no = FALSE)
+
+```
+
+
+```{r Plot_miracidia_expression, echo=FALSE}
+
+# Original colours used - but I am changing it to all blue or all red depending on gene set
+#    "Muscle" = "#F8766D",
+#    "Neuron" = "#B79F00",
+#    "Parenchyma" = "#00BA38",
+#    "Stem" = "#00BFC4",      
+#    "Tegument MS1" = "#0072B2",
+#    "Tegument MS2" = "#0072B2" 
+
+
+
+
+
+miracidia_inparalogues_violin_plot<- mollusc_stage_inparalogues_out_no_map$violin_plot + ylim(-0.4, 0.8)  + ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+miracidia_mansoni_rodhaini_violin_plot<- mollusc_stage_smansoni_rodhaini_out_no_map$violin_plot+ ylim(-0.4, 0.8) + ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+miracidia_ancient_violin_plot<- mollusc_stage_ancient_out_no_map$violin_plot+ ylim(-0.4, 0.8) + ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+
+miracidia_inparalogues_violin_plot
+miracidia_mansoni_rodhaini_violin_plot
+miracidia_ancient_violin_plot
+
+ggsave("miracidia_inparalogues_violin_plot.png",
+       miracidia_inparalogues_violin_plot, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("miracidia_mansoni_rodhaini_violin_plot.png",
+       miracidia_mansoni_rodhaini_violin_plot, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("miracidia_ancient_violin_plot.png",
+       miracidia_ancient_violin_plot, 
+       dpi = 300, width = 6, height = 6)
+
+
+
+```
+
+
+```{r}
+
+mollusc_stage_inparalogues_out_no_map$violin_plot + ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+mollusc_stage_smansoni_rodhaini_out_no_map$violin_plot+ ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+mollusc_stage_ancient_out_no_map$violin_plot+ ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+```
+
+
+```{r}
+
+# I now want to show the same thing but without the plexin domain containing genes - to show that this is still seen without them
+plexin_subtelomeric_paper_sup_fig9<- read.csv("../plexin_containing_subtelomeric_domain_paper.csv") %>%
+  mutate(gene = sub("\\..", "", plextrin_containing)) %>%
+  distinct(gene) %>%
+  mutate(duplication = ifelse(gene %in% inparalogues$V3, "Inparalogues",
+                              ifelse(gene %in% smansoni_srod_inparalogues$V3, "S.mansoni-S.rodhaini",
+                                     ifelse(gene %in% ancient_paralogues$V3, "Ancient paralogues", "Non-duplicated")))) %>%
+        mutate(duplication = factor(duplication,
+                        levels = c("Inparalogues",
+                                   "S.mansoni-S.rodhaini",
+                                   "Ancient paralogues",
+                                   "Non-duplicated"))) %>%
+  mutate(gene = sub("_", "-", gene))
+
+miracidia_no_plexin <- subset(
+  merged_subset,
+  features = setdiff(rownames(merged_subset), plexin_subtelomeric_paper_sup_fig9$gene)
+)
+
+mollusc_stage_inparalogues_out_no_map_no_plexin<- score_addmodulescore_simple_avg(miracidia_no_plexin,
+                                                             filter(inparalogues,
+                                          V1 %in% mollusc_stage_inparalogues$V1)$gene,
+                                                            map_yes_no = FALSE)
+
+
+mollusc_stage_smansoni_rodhaini_out_no_map_no_plexin<- score_addmodulescore_simple_avg(miracidia_no_plexin,
+                                                                  filter(smansoni_srod_inparalogues,
+                                          V1 %in% mollusc_stage_smansoni_rodhaini$V1)$gene,
+                                                                 map_yes_no = FALSE)
+
+
+inparalogues_no_plexins_violin_miracidia<- mollusc_stage_inparalogues_out_no_map_no_plexin$violin_plot + ylim(-0.4, 0.8)  + ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+inparalogues_no_plexins_violin_miracidia
+
+
+mollusc_stage_smansoni_rodhaini_out_no_map_no_plexin$violin_plot+ ylim(-0.4, 0.8) + ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+
+
+ggsave("inparalogues_no_plexins_violin_miracidia.png",
+       inparalogues_no_plexins_violin_miracidia,
+       width = 8, height = 8, dpi = 300)
+
+
+mollusc_stage_inparalogues_out_no_map_no_plexin$dotplot
+mollusc_stage_smansoni_rodhaini_out_no_map_no_plexin$dotplot
+
+
+keep_genes <- mollusc_stage_inparalogues_out_no_map$dotplot$data %>%
+  filter(id == "Tegument MS2",
+         pct.exp >= 25,      # example threshold: 25% of cells
+         avg.exp >= 0.5) %>% # example threshold: average expression
+  pull(features.plot) %>%
+  unique()
+
+# Replot using only those genes
+DotPlot(miracidia_no_plexin, features = keep_genes) + RotatedAxis()
+DotPlot(merged_subset, features = keep_genes) + RotatedAxis()
+
+
+# PIR Superfamily Protein Smp_348380 is one of the top markers 
+
+
+mollusc_stage_inparalogues_out_no_map_no_plexin$dotplot
+mollusc_stage_inparalogues_out_no_map_no_plexin$avg_expression_violin_plot
+
+
+
+```
+
+
+
+```{r Rename_clusters_Sporocyst, echo=FALSE}
+
+# renaming for sporocyst
+# mapping for only some clusters
+mapping <- c("Stem/germinal" = "Stem",
+            "Parenchymal" = "Parenchyma",
+            "Tegument 1" = "Tegument MS2",
+            "Tegument 2" = "Tegument MS1")
+
+# current cluster levels (character)
+current_levels <- levels(Idents(sporocyst))
+
+
+# build new levels vector (same length/order as current_levels)
+new_levels <- sapply(current_levels, function(x) {
+  if (x %in% names(mapping)) mapping[[x]] else x
+}, USE.NAMES = FALSE)
+
+# assign the new levels
+levels(Idents(sporocyst)) <- new_levels
+
+# plot
+DimPlot(
+  sporocyst,
+  reduction = "umap",
+  label = TRUE,
+  label.size = 2.5   # smaller text (default is 5)
+) +
+  theme(legend.position = "none")
+
+
+```
+
+
+```{r Plot_sporocyst_expression, echo=FALSE}
+
+Idents(sporocyst) <- factor(
+  Idents(sporocyst),
+  levels = c("Muscle", "Neuron", "Parenchyma", "Stem", "Tegument MS1", "Tegument MS2")
+)
+
+
+
+mollusc_stage_inparalogues_out_no_map_sporocysts<- score_addmodulescore_simple_avg(sporocyst,
+                                                             filter(inparalogues,
+                                          V1 %in% mollusc_stage_inparalogues$V1)$gene,
+                                                            map_yes_no = FALSE,
+                                          alpha_p = 0.1)
+
+
+mollusc_stage_smansoni_rodhaini_out_no_map_sporocysts<- score_addmodulescore_simple_avg(sporocyst,
+                                                                  filter(smansoni_srod_inparalogues,
+                                          V1 %in% mollusc_stage_smansoni_rodhaini$V1)$gene,
+                                                                 map_yes_no = FALSE, 
+                                          alpha_p = 0.1)
+
+mollusc_stage_ancient_out_no_map_sporocysts<- score_addmodulescore_simple_avg(sporocyst,
+                                                        filter(ancient_paralogues,
+                                          V1 %in% mollusc_stage_ancient$V1)$gene,
+                                                        map_yes_no = FALSE, 
+                                          alpha_p = 0.1)
+
+
+
+```
+```{r sporocyst_plots, echo=FALSE}
+sporocyst_inparalogues_violin_plot<- mollusc_stage_inparalogues_out_no_map_sporocysts$violin_plot+ ylim(-0.4, 0.8) + ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+
+sporocyst_mansoni_rodhaini_violin_plot<- mollusc_stage_smansoni_rodhaini_out_no_map_sporocysts$violin_plot+ ylim(-0.4, 0.8)+ ggtitle("")+
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+sporocyst_ancient_violin_plot<- mollusc_stage_ancient_out_no_map_sporocysts$violin_plot+ ylim(-0.4, 0.8) + ggtitle("") +
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+sporocyst_inparalogues_violin_plot
+sporocyst_mansoni_rodhaini_violin_plot
+sporocyst_ancient_violin_plot 
+
+ggsave("sporocyst_inparalogues_violin_plot.png",
+       sporocyst_inparalogues_violin_plot, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("sporocyst_mansoni_rodhaini_violin_plot.png",
+       sporocyst_mansoni_rodhaini_violin_plot, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("sporocyst_ancient_violin_plot.png",
+       sporocyst_ancient_violin_plot, 
+       dpi = 300, width = 6, height = 6)
+
+
+
+```
+
+
+```{r somule_prepare_object, echo=FALSE}
+# Add somule data and adult data.
+somule <- FindNeighbors(somule, dims = 1:25)
+somule <- FindClusters(somule, resolution = 0.5) # This gives the same number of clusters close to what was shown in the paper (we get 16 they get 15) (15 cluster - they say they got 13 clear cell types and two ambiguous ones)
+
+
+somule <- RunUMAP(somule, dims = 1:25)
+somule<- JoinLayers(somule)
+
+DimPlot(somule, reduction = "umap", label = TRUE)
+
+
+```
+```{r Somule_markers}
+#somule.markers<- FindAllMarkers(somule, only.pos = TRUE)
+
+#write.csv(somule.markers, "somule.markers.csv")
+
+somule.markers<- read.csv("../somule.markers.csv")
+
+somule.markers %>%
+  filter(cluster == "6") %>%
+  filter(gene == "Smp-049580" | # zfp1-1
+          gene == "Smp-195190" | # Sm13
+         gene == "Smp-122630" | # meg1
+           gene == "Smp-181530" | # tsp2
+           gene == "Smp-139530" | # p53
+           gene == "Smp-314170" # egc
+  )
+
+```
+
+
+
+
+```{r somule_rename, echo=FALSE}
+#potential_markers %>%
+#filter(cluster == 22) %>%
+#filter(!is.na(Broad_cell_type))
+
+# mapping for only some clusters
+mapping <- c(
+  "0" = "Muscle", # troponin and myoD
+  "1" = "Neuron", # 2b2
+  "2" = "Muscle", # Troponin and Smp_161510
+  "3" = "Other", # F-box containing (Smp_132210) - but this marks ambiguous cell cluster in https://schisto.xyz/explore/
+  "4" = "Other", # Smp_303420 is top marker - marks ambiguous
+  "5" = "Muscle", # MyoD
+  "6" = "Tegument SS1", # lipopolysaccharide and annexin2
+  "7" = "Stem", # H2A
+  "8" = "Parenchyma", # serpin and cathepsin B
+  "9" = "Tegument SS2", # rab18 
+  "10" = "Neuron", # gnai+ neurons
+  "11" = "Muscle", # troponin and Tropomyosin
+  "12" = "Muscle", # troponin Tropomyosin and actin 2
+  "13" = "Neuron", # 7b2
+  "14" = "Neuron", #  Neurogenic differentiation factor 1	Smp_072470 ndf+ neurons
+  "15" = "Neuron" # Thrombospondin-4 and 7b2
+)
+# current cluster levels (character)
+current_levels <- levels(Idents(somule))
+
+# build new levels vector (same length/order as current_levels)
+new_levels <- sapply(current_levels, function(x) {
+  if (x %in% names(mapping)) mapping[[x]] else x
+}, USE.NAMES = FALSE)
+
+# assign the new levels
+levels(Idents(somule)) <- new_levels
+
+# plot
+DimPlot(
+  somule,
+  reduction = "umap",
+  label = TRUE,
+  label.size = 2.5   # smaller text (default is 5)
+) +
+  theme(legend.position = "none")
+
+```
+
+```{r somule_analysis}
+somule_subset <- subset(somule, idents = "Other", invert = TRUE) # just remove cells that didnt correspond to Muscle, Neuron, Parenchyma, Stem, or Tegument
+
+Idents(somule_subset) <- factor(
+  Idents(somule_subset),
+  levels = c("Muscle", "Neuron", "Parenchyma", "Stem", "Tegument SS1", "Tegument SS2")
+)
+
+mammalian_inparalogues_somule<- score_addmodulescore_simple_avg(somule_subset,
+                                                        filter(inparalogues,
+                                          V1 %in% mammalian_stage_inparalogues$V1)$gene,
+                                                        map_yes_no = FALSE)
+
+mammalian_smansoni_rodhaini_somule<- score_addmodulescore_simple_avg(somule_subset,
+                                                            filter(smansoni_srod_inparalogues,
+                                          V1 %in% mammalian_stage_smansoni_rodhaini$V1)$gene,
+                                                        map_yes_no = FALSE)
+
+mammalian_ancient_somule<- score_addmodulescore_simple_avg(somule_subset,
+                                                        filter(ancient_paralogues,
+                                          V1 %in% mammalian_stage_ancient$V1)$gene,
+                                                        map_yes_no = FALSE)
+
+
+
+
+```
+
+
+```{r somule_plot, echo=FALSE}
+somule_inparalogues_violin_plot<- mammalian_inparalogues_somule$violin_plot +ylim(-0.4,0.8) + ggtitle("") + scale_fill_manual(values = c(
+    "Muscle" = "#B54F4F",
+    "Neuron" = "#B54F4F",
+    "Parenchyma" = "#B54F4F",
+    "Stem" = "#B54F4F",      
+    "Tegument SS1" = "#B54F4F",# Changed so it doesnt match the Tegument SS colours
+    "Tegument SS2" = "#B54F4F" # Changed so it doesnt match the Tegument SS colours
+  ))
+
+somule_smansoni_rodhaini_violin_plot<- mammalian_smansoni_rodhaini_somule$violin_plot  +ylim(-0.4,0.8) + ggtitle("") + scale_fill_manual(values = c(
+    "Muscle" = "#B54F4F",
+    "Neuron" = "#B54F4F",
+    "Parenchyma" = "#B54F4F",
+    "Stem" = "#B54F4F",      
+    "Tegument SS1" = "#B54F4F",# Changed so it doesnt match the Tegument SS colours
+    "Tegument SS2" = "#B54F4F" # Changed so it doesnt match the Tegument SS colours
+  ))
+
+somule_ancient_violin_plot<- mammalian_ancient_somule$violin_plot  +ylim(-0.4,0.8) + ggtitle("") + scale_fill_manual(values = c(
+    "Muscle" = "#B54F4F",
+    "Neuron" = "#B54F4F",
+    "Parenchyma" = "#B54F4F",
+    "Stem" = "#B54F4F",      
+    "Tegument SS1" = "#B54F4F",# Changed so it doesnt match the Tegument SS colours
+    "Tegument SS2" = "#B54F4F" # Changed so it doesnt match the Tegument SS colours
+  ))
+
+
+ggsave("somule_inparalogues_violin_plot.png",
+       somule_inparalogues_violin_plot, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("somule_smansoni_rodhaini_violin_plot.png",
+       somule_smansoni_rodhaini_violin_plot, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("somule_ancient_violin_plot.png",
+       somule_ancient_violin_plot, 
+       dpi = 300, width = 6, height = 6)
+```
+
+
+```{r}
+# Here I will add the adult dataset
+
+Adult<- readRDS("../merged_adult_integrated_annotated.rds")
+Adult<- JoinLayers(Adult)
+
+
+Adult_markers<- read.csv("../markers_adult.csv")
+
+
+potential_markers_adult<- left_join(Adult_markers,
+                             literature_markers,
+                             by = "gene", relationship = "many-to-many")
+
+
+# plot
+DimPlot(
+  Adult,
+  reduction = "umap",
+  label = TRUE,
+  label.size = 2.5   # smaller text (default is 5)
+)
+
+
+Adult_subset <- subset(Adult, idents = "Other", invert = TRUE) # just remove cells that didnt correspond to Muscle, Neuron, Parenchyma, Stem, or Tegument
+
+Idents(Adult_subset) <- factor(
+  Idents(Adult_subset),
+  levels = c("Muscle", "Neuron", "Parenchyma", "Stem", "Tegument AS1",
+             "Tegument AS2", "Tegument AS3", "Tegument AS4")
+)
+
+
+#DimPlot(
+#  Adult_subset,
+#  reduction = "umap",
+#  label = TRUE,
+#  label.size = 2.5   # smaller text (default is 5)
+#) +
+#  theme(legend.position = "none")
+
+
+mammalian_inparalogues_adult<- score_addmodulescore_simple_avg(Adult_subset,
+                                                        filter(inparalogues,
+                                          V1 %in% mammalian_stage_inparalogues$V1)$gene,
+                                                        map_yes_no = FALSE)
+
+
+mammalian_smansoni_rodhaini_adult<- score_addmodulescore_simple_avg(Adult_subset,
+                                                            filter(smansoni_srod_inparalogues,V1 %in% mammalian_stage_smansoni_rodhaini$V1)$gene,
+                                                        map_yes_no = FALSE)
+
+
+
+
+mammalian_ancient_adult<- score_addmodulescore_simple_avg(Adult_subset,
+                                                        filter(ancient_paralogues,
+                                          V1 %in% mammalian_stage_ancient$V1)$gene,
+                                                        map_yes_no = FALSE)
+
+
+mammalian_inparalogues_adult_violin<- mammalian_inparalogues_adult$violin_plot + 
+  ylim(-0.4,0.8) +
+  ggtitle("") + 
+  scale_fill_manual(values = c(
+    "Muscle" = "#B54F4F",
+    "Neuron" = "#B54F4F",
+    "Parenchyma" = "#B54F4F",
+    "Stem" = "#B54F4F",      
+    "Tegument AS1" = "#B54F4F",# Changed so it doesnt match the Tegument SS colours
+    "Tegument AS2" = "#B54F4F", # Changed so it doesnt match the Tegument SS colours
+    "Tegument AS3" = "#B54F4F",
+"Tegument AS4" = "#B54F4F"
+  ))
+
+mammalian_smansoni_rodhaini_adult_violin<- mammalian_smansoni_rodhaini_adult$violin_plot + 
+  ylim(-0.4,0.8) +
+  ggtitle("") + 
+  scale_fill_manual(values = c(
+    "Muscle" = "#B54F4F",
+    "Neuron" = "#B54F4F",
+    "Parenchyma" = "#B54F4F",
+    "Stem" = "#B54F4F",      
+    "Tegument AS1" = "#B54F4F",# Changed so it doesnt match the Tegument SS colours
+    "Tegument AS2" = "#B54F4F", # Changed so it doesnt match the Tegument SS colours
+    "Tegument AS3" = "#B54F4F",
+"Tegument AS4" = "#B54F4F"
+  ))
+
+mammalian_ancient_adult_violin<- mammalian_ancient_adult$violin_plot + 
+  ylim(-0.4,0.8) +
+  ggtitle("") + 
+  scale_fill_manual(values = c(
+    "Muscle" = "#B54F4F",
+    "Neuron" = "#B54F4F",
+    "Parenchyma" = "#B54F4F",
+    "Stem" = "#B54F4F",      
+    "Tegument AS1" = "#B54F4F",# Changed so it doesnt match the Tegument SS colours
+    "Tegument AS2" = "#B54F4F", # Changed so it doesnt match the Tegument SS colours
+    "Tegument AS3" = "#B54F4F",
+"Tegument AS4" = "#B54F4F"
+  ))
+
+mammalian_inparalogues_adult_violin
+mammalian_smansoni_rodhaini_adult_violin
+mammalian_ancient_adult_violin
+
+
+ggsave("mammalian_inparalogues_adult_violin.png",
+       mammalian_inparalogues_adult_violin, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("mammalian_smansoni_rodhaini_adult_violin.png",
+       mammalian_smansoni_rodhaini_adult_violin, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("mammalian_ancient_adult_violin.png",
+       mammalian_ancient_adult_violin, 
+       dpi = 300, width = 6, height = 6)
+
+
+
+
+
+# 
+```
+
+
+
+```{r}
+
+
+
+
+
+library(lme4)
+library(lmerTest)
+library(performance)
+
+# Need to make sure that the mixed effects model is good
+model_mixed_effects <- lmer(
+  score_t ~ type * teg_non_teg + (1 | cell),
+  data = miracidia_all_dataframe
+)
+
+#model_mixed_effects <- lmer(
+#  score ~ type * teg_non_teg + (1 | cell),
+#  data = miracidia_all_dataframe
+#)
+
+#yj <- yeojohnson(miracidia_all_dataframe$score)
+#miracidia_all_dataframe$score_yj <- yj$x.t
+
+#model_mixed_effects <- lmer(
+#  score_yj ~ type * teg_non_teg + (1 | cell),
+#  data = miracidia_all_dataframe
+#)
+
+# Model summary
+summary(model_mixed_effects)
+
+# Overall fixed-effect tests
+anova(model_mixed_effects, type = 3)
+
+# Random-effect variance
+VarCorr(model_mixed_effects)
+
+# Check for singular fit
+isSingular(model_mixed_effects)
+
+# Diagnostics
+#check_model(model_mixed_effects)
+
+
+# Here are the QC plolts.
+# QC plots for the linear mixed-effects model.
+#
+# Linearity: Both fixed-effect predictors (type and teg_non_teg) are
+# categorical. Therefore, the usual assumption of a linear functional
+# relationship between a continuous predictor and the response is not
+# directly applicable here. Some structure is visible in the
+# residuals-vs-fitted plot, particularly at the extremes of the fitted
+# values.
+# (Because its not fitting a line to a continuous response, its getting the mean of each combination of type and teg_non_teg, and they dont have to form a straight line)
+
+
+#
+# Homogeneity of variance: There is some evidence of heteroscedasticity,
+# particularly at the extremes of the fitted values. However, the majority
+# of observations form a relatively consistent residual cloud, without
+# evidence of severe heteroscedasticity across the bulk of the data.
+
+model_plots_mixed<- check_model(model_mixed_effects) 
+
+
+
+png(
+  "model_plots_mixed.png",
+  width = 3000,
+  height = 3000,
+  res = 300
+)
+
+model_plots_mixed
+
+dev.off()
+
+
+ggplot(miracidia_all_dataframe %>%
+         mutate(model_resid = residuals(model_mixed_effects)),
+       aes(x = interaction(type, teg_non_teg),
+           y = model_resid)) +
+  geom_violin(trim = FALSE) +
+  geom_boxplot(width = .15) +
+  geom_hline(yintercept = 0, linetype = 2) +
+  theme_bw() +
+  theme(axis.text.x =
+          element_text(angle = 45, hjust = 1))
+
+
+
+
+# Estimated marginal means for every type × teg_non_teg combination
+emm_model_mixed_effects <- emmeans(
+  model_mixed_effects,
+  ~ type * teg_non_teg
+)
+
+emm_df <- as.data.frame(emm_model_mixed_effects)
+
+# Set plotting order
+emm_df$type <- factor(
+  emm_df$type,
+  levels = c(
+    "Inparalogues",
+    "S.mansoni-S.rodhaini",
+    "Ancient paralogues"
+  )
+)
+
+# Check column names
+names(emm_df)
+
+
+
+cols_named <- c(
+  "Inparalogues" = "#F8766D",
+  "S.mansoni-S.rodhaini" = "#7CAE00",
+  "Ancient paralogues" = "#00BFC4"
+)
+
+interaction_plot_teg_non_teg_miracidia <-
+  ggplot(
+    emm_df,
+    aes(
+      x = teg_non_teg,
+      y = emmean,
+      colour = type,
+      group = type
+    )
+  ) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+geom_errorbar(
+  aes(
+    ymin = asymp.LCL,
+    ymax = asymp.UCL
+  ),
+  width = 0.08,
+  linewidth = 0.6
+) +
+  scale_color_manual(values = cols_named) +
+  theme_classic(base_size = 13) +
+  labs(
+    x = NULL,
+    y = "Estimated marginal mean (transformed module score)",
+    colour = "Type"
+  ) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(
+      size = 12,
+      angle = 45,
+      hjust = 1
+    ),
+    axis.title.y = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12)
+  )
+
+interaction_plot_teg_non_teg_miracidia
+
+ggsave("interaction_plot_teg_non_teg_miracidia.png",
+       interaction_plot_teg_non_teg_miracidia,
+       height = 8, width = 8, dpi = 300)
+
+pairs(emm_model_mixed_effects, adjust = "tukey")
+
+
+
+
+
+```
+
+
+
+
+
+```{r}
+
+# Sporocyst model - with mixed effects (random intercept for each cell)
+
+
+# Need to make sure that the mixed effects model is good
+
+sporocyst_all_dataframe<- sporocyst_all_dataframe %>%
+  mutate(cell = sub("-.*$", "", rownames(sporocyst_all_dataframe)))
+
+model_mixed_effects_sporocyst<- lmer(
+  score_t ~ type * teg_non_teg + (1 | cell),
+  data = sporocyst_all_dataframe
+)
+
+
+# Model summary
+summary(model_mixed_effects_sporocyst)
+
+# Overall fixed-effect tests
+anova(model_mixed_effects_sporocyst, type = 3)
+
+# Random-effect variance
+VarCorr(model_mixed_effects_sporocyst)
+
+# Check for singular fit
+isSingular(model_mixed_effects_sporocyst)
+
+# Diagnostics
+#check_model(model_mixed_effects)
+
+
+# Here are the QC plolts.
+# QC plots for the linear mixed-effects model.
+#
+# Linearity: Both fixed-effect predictors (type and teg_non_teg) are
+# categorical. Therefore, the usual assumption of a linear functional
+# relationship between a continuous predictor and the response is not
+# directly applicable here. Some structure is visible in the
+# residuals-vs-fitted plot, particularly at the extremes of the fitted
+# values.
+# (Because its not fitting a line to a continuous response, its getting the mean of each combination of type and teg_non_teg, and they dont have to form a straight line)
+
+
+#
+# Homogeneity of variance: There is some evidence of heteroscedasticity,
+# particularly at the extremes of the fitted values. However, the majority
+# of observations form a relatively consistent residual cloud, without
+# evidence of severe heteroscedasticity across the bulk of the data.
+
+model_plots_mixed_sporocyst<- check_model(model_mixed_effects_sporocyst) 
+
+
+
+png(
+  "model_plots_mixed_sporocyst.png",
+  width = 3000,
+  height = 3000,
+  res = 300
+)
+
+model_plots_mixed_sporocyst
+
+dev.off()
+
+# Estimated marginal means for every type × teg_non_teg combination
+emm_model_mixed_effects_sporocyst <- emmeans(
+  model_mixed_effects_sporocyst,
+  ~ type * teg_non_teg
+)
+
+emm_df_sporocyst <- as.data.frame(emm_model_mixed_effects_sporocyst)
+
+# Set plotting order
+emm_df_sporocyst$type <- factor(
+  emm_df_sporocyst$type,
+  levels = c(
+    "Inparalogues",
+    "S.mansoni-S.rodhaini",
+    "Ancient paralogues"
+  )
+)
+
+# Check column names
+names(emm_df_sporocyst)
+
+
+
+cols_named <- c(
+  "Inparalogues" = "#F8766D",
+  "S.mansoni-S.rodhaini" = "#7CAE00",
+  "Ancient paralogues" = "#00BFC4"
+)
+
+interaction_plot_teg_non_teg_sporocyst <-
+  ggplot(
+    emm_df_sporocyst,
+    aes(
+      x = teg_non_teg,
+      y = emmean,
+      colour = type,
+      group = type
+    )
+  ) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+geom_errorbar(
+  aes(
+    ymin = lower.CL,
+    ymax = upper.CL
+  ),
+  width = 0.08,
+  linewidth = 0.6
+) +
+  scale_color_manual(values = cols_named) +
+  theme_classic(base_size = 13) +
+  labs(
+    x = NULL,
+    y = "Estimated marginal mean (transformed module score)",
+    colour = "Type"
+  ) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(
+      size = 12,
+      angle = 45,
+      hjust = 1
+    ),
+    axis.title.y = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12)
+  )
+
+interaction_plot_teg_non_teg_sporocyst
+
+
+ggsave("interaction_plot_teg_non_teg_sporocyst.png",
+       interaction_plot_teg_non_teg_sporocyst,
+       height = 8, width = 8, dpi = 300)
+
+pairs(emm_model_mixed_effects_sporocyst, adjust = "tukey")
+
+
+```
+
+
+
+```{r}
+
+
+
+
+# Mammal-stage-biased paralogues also exhibited heterogeneous expression across tegumental subtypes. 
+# Inparalogues and ancient paralogues showed the highest expression in tegument cluster AS1 (Adult stage 1; Fig. 5A), whereas S. mansoni-clade paralogues were particularly associated with the zfp1-1+ and the meg-1+ tegument clusters of the adult worm.
+# The bias to the zfp1-1+ and meg-1+ clusters was driven in part by two meg-1 paralogues within an S. mansoni-clade paralogous group, as well as by the TROVE domain containing genes Smp_308100 and Smp_308110 (Fig. S4D).
+
+# So I need to show the meg-1 and zfp1-1 expression in the adult datasets to say which of the new clusters correspond to the zfp-1-1+ and meg-1+ populations described in the adults.
+# Process:
+# A) Make object with only tegument
+# B) Show expression of zfp1-1 and meg-1 (featureplot) - this will tell us which of the adult clusters are the meg1 / zfp1-1 cluster
+# C) Show dotplot -  A dotplot showing the expression mammal-stage-specific S.mansoni-S.rodhaini paralogues. It shows that the bias in expression of S.mansoni-S.rodhaini paralogues to the zfp1-1+ and meg1+ tegumental clusters is driven largely by meg1+ itself being an S.mansoni-S.rodhaini paralogue (red), as well as another highly expressed TROVE domain-containing protein (yellow)
+
+
+
+
+
+# Find clusters containing "Tegument" in their name
+Adult_tegument_clusters <- grep("Tegument", levels(Idents(Adult_subset)), value = TRUE)
+
+# Subset the Seurat object
+Adult_subset_tegument <- subset(Adult_subset, idents = Adult_tegument_clusters)
+
+# Check the remaining clusters
+table(Idents(Adult_subset_tegument))
+
+#
+
+UMAP_Adult_tegument<-DimPlot(
+  Adult_subset_tegument,
+  reduction = "umap",
+  label = TRUE
+) 
+
+
+#FeaturePlot(Adult_subset_tegument, features = "Smp-049580") # zfp-1-1
+UMAP_Adult_tegument_meg1_expression<-FeaturePlot(Adult_subset_tegument, features = "Smp-122630") # meg-1
+
+
+# So the meg-1+ cluster is the Adult tegument 2
+# # # Meg-1 is the S.mansoni clade paralogue
+
+
+
+Adult_tegument_smansoni_clade_expression_dotplot<- DotPlot(Adult_subset_tegument,
+        features = mammalian_stage_smansoni_rodhaini$gene_mod,
+        scale = FALSE) +
+     RotatedAxis() +        # rotates x labels (clusters)
+     theme_minimal() + theme(axis.text.y = element_text(size = 6)) +
+     labs(x = "Cluster",
+          y = "Gene",
+          color = "Avg expression",
+          size = "% expressed") + coord_flip() +
+    theme(
+    axis.text.y = element_text(size = 5),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 12),
+    axis.title = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+
+ggsave("UMAP_Adult_tegument_meg1_expression.jpg",
+       UMAP_Adult_tegument_meg1_expression,
+       height = 8, width = 8, dpi = 300)
+
+ggsave("UMAP_Adult_tegument.jpg",
+       UMAP_Adult_tegument,
+       height = 8, width = 8, dpi = 300)
+
+ggsave("Adult_tegument_smansoni_clade_expression_dotplot.jpg",
+       Adult_tegument_smansoni_clade_expression_dotplot,
+       height = 8, width = 8, dpi = 300)
+
+
+```
+
+
+
+
+```{r tegument_markers_over_time}
+
+# I want to check if the two tegument clusters in each time point correspond to the same two cell types over time.
+# For this, I need to get the top10 markers for each cluster and see if they are shared 
+
+# Whats the difference between tegument1 and tegument2
+markers_teg1_vs_teg2_miracidia <- FindMarkers(
+  merged_subset, 
+  ident.1 = "Tegument MS1",
+  ident.2 = "Tegument MS2",
+  logfc.threshold = 0.25,
+  min.pct = 0.1,
+  test.use = "wilcox")
+
+
+# Whats the difference between tegument1 and tegument2
+markers_teg1_vs_teg2_sporocyst <- FindMarkers(
+  sporocyst, 
+  ident.1 = "Tegument MS1",
+  ident.2 = "Tegument MS2",
+  logfc.threshold = 0.25,
+  min.pct = 0.1,
+  test.use = "wilcox")
+  
+# Whats the difference between tegument1 and tegument2
+markers_teg1_vs_teg2_somule <- FindMarkers(
+  somule, 
+  ident.1 = "Tegument SS1",
+  ident.2 = "Tegument SS2",
+  logfc.threshold = 0.25,
+  min.pct = 0.1,
+  test.use = "wilcox")
+
+n_top<- 100
+
+markers_teg1_vs_teg2_miracidia_top_teg1<- markers_teg1_vs_teg2_miracidia %>%
+  filter(avg_log2FC > 0) %>% 
+  slice_head(n = n_top) %>%
+  mutate(gene = rownames(.))
+
+markers_teg1_vs_teg2_miracidia_top_teg2<- markers_teg1_vs_teg2_miracidia %>%
+  filter(avg_log2FC < 0) %>% 
+  slice_head(n = n_top)%>%
+  mutate(gene = rownames(.))
+
+markers_teg1_vs_teg2_sporocyst_top_teg1<- markers_teg1_vs_teg2_sporocyst %>%
+  filter(avg_log2FC > 0) %>% 
+  slice_head(n = n_top)%>%
+  mutate(gene = rownames(.))
+
+markers_teg1_vs_teg2_sporocyst_top_teg2<- markers_teg1_vs_teg2_sporocyst %>%
+  filter(avg_log2FC < 0) %>% 
+  slice_head(n = n_top)%>%
+  mutate(gene = rownames(.))
+  
+markers_teg1_vs_teg2_somule_top_teg1<- markers_teg1_vs_teg2_somule %>%
+  filter(avg_log2FC > 0) %>% 
+  slice_head(n = n_top)%>%
+  mutate(gene = rownames(.))
+
+markers_teg1_vs_teg2_somule_top_teg2<- markers_teg1_vs_teg2_somule %>%
+  filter(avg_log2FC < 0) %>% 
+  slice_head(n = n_top)%>%
+  mutate(gene = rownames(.))
+  
+ 
+
+marker_sets <- list(
+  M_MS1 = markers_teg1_vs_teg2_miracidia_top_teg1$gene,
+  M_MS2 = markers_teg1_vs_teg2_miracidia_top_teg2$gene,
+  Spo_MS1 = markers_teg1_vs_teg2_sporocyst_top_teg1$gene,
+  Spo_MS2 = markers_teg1_vs_teg2_sporocyst_top_teg2$gene,
+  Som_SS1 = markers_teg1_vs_teg2_somule_top_teg1$gene,
+  Som_SS2 = markers_teg1_vs_teg2_somule_top_teg2$gene
+)
+
+miracidia_tegument_type_markers<- rbind(markers_teg1_vs_teg2_miracidia_top_teg1,
+                                        markers_teg1_vs_teg2_miracidia_top_teg2)
+
+sporocyst_tegument_type_markers<- rbind(markers_teg1_vs_teg2_sporocyst_top_teg1,
+                                        markers_teg1_vs_teg2_sporocyst_top_teg2)
+
+somule_tegument_type_markers<- rbind(markers_teg1_vs_teg2_somule_top_teg1,
+                                        markers_teg1_vs_teg2_somule_top_teg2)
+
+ 
+jaccard <- function(a, b) {
+  length(intersect(a, b)) / length(union(a, b))
+}
+
+
+# Compute matrix
+n <- length(marker_sets)
+jmat <- outer(names(marker_sets), names(marker_sets),
+              Vectorize(function(i,j) jaccard(marker_sets[[i]], marker_sets[[j]])))
+
+rownames(jmat) <- colnames(jmat) <- names(marker_sets)
+
+tegument_clusters_heatmap_jaccard<- pheatmap(jmat,
+         color = viridis(100),
+         border_color = NA,
+         display_numbers = TRUE,
+         number_format = "%.2f",
+         
+         fontsize = 12,
+         angle_col = 45,
+         number_color = "white")
+
+ggsave("tegument_clusters_heatmap_jaccard.png",
+       tegument_clusters_heatmap_jaccard, 
+       dpi = 300, width = 6, height = 6)
+
+
+common_genes <- Reduce(intersect, list(
+  miracidia_tegument_type_markers$gene,
+  sporocyst_tegument_type_markers$gene,
+  somule_tegument_type_markers$gene
+))
+
+common_genes
+
+
+common_genes_molluscan_stage_A <- Reduce(intersect, list(
+  markers_teg1_vs_teg2_miracidia_top_teg1$gene,
+  markers_teg1_vs_teg2_sporocyst_top_teg1$gene
+))
+
+common_genes_molluscan_stage_A
+
+common_genes_molluscan_stage_B <- Reduce(intersect, list(
+  markers_teg1_vs_teg2_miracidia_top_teg2$gene,
+  markers_teg1_vs_teg2_sporocyst_top_teg2$gene
+))
+
+common_genes_molluscan_stage_B
+
+# random 20 genes
+set.seed(123)  # optional, makes it reproducible
+
+random25_common_genes_molluscan_stage_B <- sample(common_genes_molluscan_stage_B, 20)
+random25_common_genes_molluscan_stage_A <- sample(common_genes_molluscan_stage_A, 20)
+
+
+DotPlot_miracidia_tegumentSS2<- DotPlot(merged_subset, features = random25_common_genes_molluscan_stage_B) +
+     RotatedAxis() +        # rotates x labels (clusters)
+     theme_minimal() + theme(axis.text.y = element_text(size = 6)) +
+     labs(x = "Cluster",
+          y = "Gene",
+          color = "Avg expression",
+          size = "% expressed") + coord_flip() +
+    theme(
+    axis.text.y = element_text(size = 5),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 12),
+    axis.title = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+
+DotPlot_miracidia_tegumentSS1<- DotPlot(merged_subset, features = random25_common_genes_molluscan_stage_A) +
+     RotatedAxis() +        # rotates x labels (clusters)
+     theme_minimal() + theme(axis.text.y = element_text(size = 6)) +
+     labs(x = "Cluster",
+          y = "Gene",
+          color = "Avg expression",
+          size = "% expressed") + coord_flip() +
+    theme(
+    axis.text.y = element_text(size = 5),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 12),
+    axis.title = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+
+DotPlot_sporocyst_tegumentSS2<- DotPlot(sporocyst, features = random25_common_genes_molluscan_stage_B) +
+     RotatedAxis() +        # rotates x labels (clusters)
+     theme_minimal() + theme(axis.text.y = element_text(size = 6)) +
+     labs(x = "Cluster",
+          y = "Gene",
+          color = "Avg expression",
+          size = "% expressed") + coord_flip() +
+    theme(
+    axis.text.y = element_text(size = 5),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 12),
+    axis.title = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+
+
+DotPlot_sporocyst_tegumentSS1<- DotPlot(sporocyst, features = random25_common_genes_molluscan_stage_A) +
+     RotatedAxis() +        # rotates x labels (clusters)
+     theme_minimal() + theme(axis.text.y = element_text(size = 6)) +
+     labs(x = "Cluster",
+          y = "Gene",
+          color = "Avg expression",
+          size = "% expressed") + coord_flip() +
+    theme(
+    axis.text.y = element_text(size = 5),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 12),
+    axis.title = element_blank(),
+    legend.position = "none",
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+
+ggsave("DotPlot_sporocyst_tegumentSS1.png",
+       DotPlot_sporocyst_tegumentSS1, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("DotPlot_sporocyst_tegumentSS2.png",
+       DotPlot_sporocyst_tegumentSS2, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("DotPlot_miracidia_tegumentSS2.png",
+       DotPlot_miracidia_tegumentSS2, 
+       dpi = 300, width = 6, height = 6)
+
+ggsave("DotPlot_miracidia_tegumentSS1.png",
+       DotPlot_miracidia_tegumentSS1, 
+       dpi = 300, width = 6, height = 6)
+
+
+markers_teg1_vs_teg2_miracidia %>%
+  mutate(gene = rownames(.)) %>%
+  filter(gene %in% common_genes_molluscan_stage_B)
+
+markers_teg1_vs_teg2_sporocyst %>%
+  mutate(gene = rownames(.)) %>%
+  filter(gene %in% common_genes_molluscan_stage_B)
+
+```
+
+```{r}
+
+# save all the dotplots too - probably put in supp
+
+# Miracidia
+mollusc_stage_inparalogues_out_no_map$dotplot
+mollusc_stage_smansoni_rodhaini_out_no_map$dotplot
+mollusc_stage_ancient_out_no_map$dotplot
+
+ggsave("mollusc_stage_inparalogues_out_no_map_dotplot.png",
+       mollusc_stage_inparalogues_out_no_map$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+ggsave("mollusc_stage_inparalogues_out_no_map_sporocysts_dotplot.png",
+       mollusc_stage_smansoni_rodhaini_out_no_map$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+ggsave("mollusc_stage_ancient_out_no_map_dotplot.png",
+       mollusc_stage_ancient_out_no_map$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+# Sporocyst
+
+mollusc_stage_inparalogues_out_no_map_sporocysts$dotplot
+mollusc_stage_smansoni_rodhaini_out_no_map_sporocysts$dotplot
+mollusc_stage_ancient_out_no_map_sporocysts$dotplot
+
+
+ggsave("mollusc_stage_inparalogues_out_no_map_sporocysts_dotplot.png",
+       mollusc_stage_inparalogues_out_no_map_sporocysts$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+ggsave("mollusc_stage_smansoni_rodhaini_out_no_map_sporocysts_dotplot.png",
+       mollusc_stage_smansoni_rodhaini_out_no_map_sporocysts$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+ggsave("mollusc_stage_ancient_out_no_map_sporocysts_dotplot.png",
+       mollusc_stage_ancient_out_no_map_sporocysts$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+
+
+# Somule
+
+mammalian_inparalogues_somule$dotplot
+mammalian_smansoni_rodhaini_somule$dotplot
+mammalian_ancient_somule$dotplot
+
+
+ggsave("mammalian_inparalogues_somule_dotplot.png",
+       mammalian_inparalogues_somule$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+ggsave("mammalian_smansoni_rodhaini_somule_dotplot.png",
+       mammalian_smansoni_rodhaini_somule$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+ggsave("mammalian_ancient_somule_dotplot.png",
+       mammalian_ancient_somule$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+# Adult
+
+mammalian_inparalogues_adult$dotplot
+mammalian_smansoni_rodhaini_adult$dotplot
+mammalian_ancient_adult$dotplot
+
+
+ggsave("mammalian_inparalogues_adult_dotplot.png",
+       mammalian_inparalogues_adult$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+ggsave("mammalian_smansoni_rodhaini_adult_dotplot.png",
+       mammalian_smansoni_rodhaini_adult$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+ggsave("mammalian_ancient_adult_dotplot.png",
+       mammalian_ancient_adult$dotplot,
+       width = 8, height = 16, dpi = 300)
+
+
+
+
+
+
+```
+
+
+```{r}
+
+broad_expression_inparalogues_pattern<- score_addmodulescore_simple_avg(merged_subset,
+                                                             filter(inparalogues,
+                                          V1 %in% broad_expression_inparalogues$V1)$gene,
+                                                            map_yes_no = FALSE)
+
+
+broad_expression_smansoni_rodhaini_pattern<- score_addmodulescore_simple_avg(merged_subset,
+                                                                  filter(smansoni_srod_inparalogues,
+                                          V1 %in% broad_expression_smansoni_rodhaini$V1)$gene,
+                                                                 map_yes_no = FALSE)
+
+broad_expression_ancient_pattern<- score_addmodulescore_simple_avg(merged_subset,
+                                                                  filter(ancient_paralogues,
+                                          V1 %in% broad_expression_ancient$V1)$gene,
+                                                                 map_yes_no = FALSE)
+
+
+
+
+
+broad_expression_inparalogues_pattern_violin<- broad_expression_inparalogues_pattern$violin_plot + ggtitle("") +
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+broad_expression_smansoni_rodhaini_pattern_violin<- broad_expression_smansoni_rodhaini_pattern$violin_plot+ ggtitle("") +
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+broad_expression_ancient_pattern_violin<- broad_expression_ancient_pattern$violin_plot+ ggtitle("") +
+  scale_fill_manual(values = c(
+    "Muscle" = "#4F4FB5",
+    "Neuron" = "#4F4FB5",
+    "Parenchyma" = "#4F4FB5",
+    "Stem" = "#4F4FB5",      
+    "Tegument MS1" = "#4F4FB5",
+    "Tegument MS2" = "#4F4FB5" 
+  ))
+
+broad_expression_inparalogues_pattern_violin
+broad_expression_smansoni_rodhaini_pattern_violin
+broad_expression_ancient_pattern_violin
+
+ggsave("broad_expression_inparalogues_pattern_violin.png",
+       broad_expression_inparalogues_pattern_violin,
+       width = 6, height = 6, dpi = 300)
+
+ggsave("broad_expression_smansoni_rodhaini_pattern_violin.png",
+       broad_expression_smansoni_rodhaini_pattern_violin,
+       width = 6, height = 6, dpi = 300)
+
+ggsave("broad_expression_ancient_pattern_violin.png",
+       broad_expression_ancient_pattern_violin,
+       width = 6, height = 6, dpi = 300)
+
+```
+
+
+
+
+
