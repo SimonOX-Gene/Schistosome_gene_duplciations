@@ -1,0 +1,1408 @@
+---
+title: "Markdown_genomic_positions"
+author: "Simon Kershenbaum"
+date: "2026-03-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+<!-- CORRECTED REVIEW COPY (2026-11-30)
+  High-priority fixes: density window indexing; true final-window width in per-Mb
+  normalization; chromosome-length denominator for subtelomeric genome fraction;
+  type-specific duplication group counts and deduplication; type-specific
+  subtelomeric group lookup; annotation-key uniqueness checks and join diagnostics.
+  Original analyses/plots retained; rerun with the original data and compare outputs.
+  Group IDs are assumed to be unique within each duplication age category.
+  Plot labels using V1 alone may still be visually ambiguous when IDs repeat.
+-->
+
+<!-- REVIEW NOTE: This file is annotated without changing executable calculations.
+     Review the flagged scientific issues before regenerating manuscript figures.
+     Inputs are expected relative to the R Markdown working directory unless absolute paths are supplied. -->
+
+
+
+```{r}
+library(dplyr)
+library(ggplot2)
+library(karyoploteR)
+
+library(circlize)
+library(RColorBrewer)
+
+library(rtracklayer) # to read in gff
+
+library(tidyr)
+
+library(scales)
+
+library(GenomicRanges)
+
+library(readr)
+
+
+
+```
+
+
+# Annotate subtelomeric
+
+```{r Annotate_subtelomeric, echo=FALSE}
+
+subtelomeric_regions <- data.frame( # This is from supp table 2 in doi: 10.1186/s12864-024-10032-8
+  chr = c(
+    "SM_V10_1","SM_V10_1",
+    "SM_V10_2","SM_V10_2",
+    "SM_V10_3","SM_V10_3",
+    "SM_V10_4","SM_V10_4",
+    "SM_V10_5",
+    "SM_V10_6","SM_V10_6",
+    "SM_V10_7","SM_V10_7",
+    "SM_V10_Z","SM_V10_Z"
+  ),
+  start = c(
+    2, 84100012,
+    2, 44800016,
+    5072, 46800007,
+    1, 43200007,
+    6472,
+    766, 22600005,
+    148, 19400000,
+    1357, 83043328
+  ),
+  end = c(
+    4800001, 87980540,
+    3900001, 45707410,
+    1600000, 49788041,
+    1900000, 46470867,
+    3200000,
+    4700000, 24679269,
+    1800000, 19942475,
+    3300001, 86692428
+  ),
+  stringsAsFactors = FALSE
+)
+
+```
+
+```{r}
+
+
+
+# Read the four gene-category tables. V1 is treated downstream as a duplication-group ID;
+# V3 is the gene ID.
+inparalogues<- read.csv("../Inparalogues_Andres_List.csv", header = F) %>%
+mutate(gene = sub("_", "-", V3)) %>%
+dplyr::select(-V4, -V5)
+
+
+smansoni_srod_inparalogues<- read.csv("../Mansoni_Rodhaini_Andres_List.csv", header = F) %>%
+mutate(gene = sub("_", "-", V3))%>%
+dplyr::select(-V4, -V5)
+
+
+ancient_paralogues<- read.csv("../Ancient_Paralogues_Andres_List.csv", header =F) %>%
+mutate(gene = sub("_", "-", V3))%>%
+dplyr::select(-V4)
+
+
+non_duplicated<- read.csv("../Non_duplicated_genes_as_control.csv", header =T)%>%
+mutate(gene = sub("_", "-", Gene_ID))
+
+gff_file <- "C:/Users/newc6127/Desktop/Post-Doc/resources/s_mansoni/schistosoma_mansoni.PRJEA36577.WBPS19.annotations.gff3"
+gff_data <- import(gff_file, format = "gff3")
+
+# Retain gene-level GFF records (not transcripts/exons), then convert to a table.
+# REVIEW: verify that each normalized gene ID appears exactly once before joining.
+genes <- gff_data[gff_data$type %in% c("gene")]
+genes<- as.data.frame(genes) 
+
+# CHECK that the genes IDs are unique
+annotation_gene_ids <- sub("_", "-", sub("gene:", "", genes$ID))
+if (anyNA(annotation_gene_ids) || anyDuplicated(annotation_gene_ids)) {
+  stop("GFF gene IDs are missing or non-unique after normalization; inspect before joining.")
+}
+
+
+
+
+# Map each gene onto the reference assembly using LEFT joins.
+inparalogues_positions<- left_join(inparalogues,
+                                  genes %>%
+mutate(gene = sub("gene:", "", ID)) %>%
+mutate(gene = sub("_", "-", gene)) %>%
+mutate(chr = seqnames),
+                                  by = "gene")
+
+
+
+
+smansoni_srod_positions<- left_join(smansoni_srod_inparalogues,
+                                  genes %>%
+mutate(gene = sub("gene:", "", ID)) %>%
+mutate(gene = sub("_", "-", gene)) %>%
+mutate(chr = seqnames),
+                                  by = "gene")
+
+
+
+
+ancient_positions<- left_join(ancient_paralogues,
+                                  genes %>%
+mutate(gene = sub("gene:", "", ID)) %>%
+mutate(gene = sub("_", "-", gene)) %>%
+mutate(chr = seqnames),
+                                  by = "gene")
+
+
+non_duplicated_positions<- left_join(non_duplicated,
+                                  genes %>%
+mutate(gene = sub("gene:", "", ID)) %>%
+mutate(gene = sub("_", "-", gene)) %>%
+mutate(chr = seqnames),
+                                  by = "gene")
+
+
+gene_descriptions <- read_tsv("../mart_export.txt")
+
+
+```
+
+
+
+```{r}
+# -----------------------------
+# SAVE PLOT AS PNG
+# -----------------------------
+# Open a 300-dpi graphics device; dev.off() below closes it.
+png("genomic_positions_plot.png", width = 8, height = 8, units = "in", res = 300)
+
+# Four-layer circular genomic density plot with per-chromosome normalization options
+# Requirements: circlize, dplyr, scales
+# Expects data.frames:
+#  - inparalogues_positions
+#  - smansoni_srod_positions
+#  - ancient_positions
+#  - non_duplicated_positions
+# Columns: either (Chromosome, Start, End) or (chr, start, end)
+
+# -----------------------------
+# 0) User settings
+# -----------------------------
+window_size <- 1e6            # window size in bp (1e6 = 1 Mb)
+normalization <- "per_mb"     # "per_mb", "per_chr_rel", or "none"
+# "per_mb" = counts per megabase (genes / Mb)
+# "per_chr_rel" = scale each chromosome to [0,1] (relative peaks)
+# "none" = raw counts per window
+
+# colors and order for the four layers (outer -> inner)
+layer_names <- c("Inparalogues", "S. mansoni Srod", "Ancient", "Non-duplicated")
+
+# display labels for legend
+legend_labels_named <- c(
+  "Inparalogues"      = "Inparalogues",
+  "S. mansoni Srod"   = "S.mansoni-S.rodhaini",
+  "Ancient"           = "Ancient paralogues",
+  "Non-duplicated"    = "Non-duplicated"
+)
+
+# Use the first 4 default ggplot2 discrete colours (hex)
+cols_named <- c(
+  "Inparalogues"     = "#F8766D",
+  "S. mansoni Srod"  = "#7CAE00",
+  "Ancient"          = "#00BFC4",
+  "Non-duplicated"   = "#C77CFF"
+)
+
+track_height_each <- 0.16     # radial thickness for each density track
+
+# -----------------------------
+# 1) Chromosome lengths (your data)
+# -----------------------------
+chrom_df <- data.frame(
+  chr = c("SM_V10_1","SM_V10_2","SM_V10_3",
+          "SM_V10_4","SM_V10_5","SM_V10_6",
+          "SM_V10_7","SM_V10_Z","SM_V10_WSR"),
+  length = c(87984048,45716244,49793710,
+             46471573,24128858,24696076,
+             19942475,86692428,5969970),
+  stringsAsFactors = FALSE
+)
+
+# -----------------------------
+# Remove specific chromosome(s) from analysis
+# -----------------------------
+chr_to_remove <- c("SM_V10_WSR")
+
+# Remove from chromosome length table
+chrom_df <- chrom_df %>%
+  filter(!chr %in% chr_to_remove)
+
+# -----------------------------
+# 2) Helper: prepare bed-like input
+# -----------------------------
+# Standardize each group to chromosome/start/end coordinates and remove invalid intervals.
+
+prepare_bed_auto <- function(df) {
+  if (is.null(df) || nrow(df) == 0) {
+    return(data.frame(chr = character(0), start = numeric(0), end = numeric(0)))
+  }
+
+  if (!all(c("chr", "start", "end") %in% names(df))) {
+    stop("Input table must contain 'chr', 'start', and 'end' columns.")
+  }
+
+  bed <- df %>%
+    dplyr::mutate(
+      chr = as.character(chr),
+      start = as.numeric(start),
+      end = as.numeric(end)
+    ) %>%
+    dplyr::select(chr, start, end) %>%
+    dplyr::filter(!is.na(start), !is.na(end), start < end)
+
+  return(bed)
+}
+
+# Prepare the four beds from user-provided data.frames
+bed_inparalogues   <- prepare_bed_auto(inparalogues_positions)
+bed_smansoni_srod  <- prepare_bed_auto(smansoni_srod_positions)
+bed_ancient        <- prepare_bed_auto(ancient_positions)
+bed_non_duplicated <- prepare_bed_auto(non_duplicated_positions)
+
+# filter to chromosomes present in chrom_df
+filter_to_chrom_df <- function(bed, chrom_df) {
+  if (nrow(bed) == 0) return(bed)
+  not_present <- setdiff(unique(bed$chr), chrom_df$chr)
+  if (length(not_present) > 0) {
+    message("Dropping chromosomes not in chrom_df: ", paste(not_present, collapse = ", "))
+  }
+  bed %>% filter(chr %in% chrom_df$chr)
+}
+
+bed_inparalogues   <- filter_to_chrom_df(bed_inparalogues, chrom_df)
+bed_smansoni_srod  <- filter_to_chrom_df(bed_smansoni_srod, chrom_df)
+bed_ancient        <- filter_to_chrom_df(bed_ancient, chrom_df)
+bed_non_duplicated <- filter_to_chrom_df(bed_non_duplicated, chrom_df)
+
+# -----------------------------
+# 3) Density calculation by midpoint counts per window
+# -----------------------------
+# Count each gene once, in the window containing its midpoint (not its full span).
+compute_midpoint_density <- function(bed, chrom_df, window_size) {
+  if (nrow(bed) == 0) {
+    return(data.frame(chr = character(0), center = numeric(0), window_bp = numeric(0), count = numeric(0)))
+  }
+
+  bed <- bed %>% mutate(mid = floor((start + end) / 2))
+  out_list <- list()
+
+  for (i in seq_len(nrow(chrom_df))) {
+    chr <- chrom_df$chr[i]
+    chrlen <- chrom_df$length[i]
+    ws <- seq(1, chrlen, by = window_size)
+    centers <- pmin(ws + floor(window_size / 2), chrlen)
+    mids <- bed$mid[bed$chr == chr]
+
+    if (length(mids) == 0) {
+      counts <- rep(0L, length(ws))
+    } else {
+      idx <- findInterval(mids, ws)
+      idx <- pmin(idx, length(ws))  # Clamp any out-of-range positions to the final bin.
+      counts <- tabulate(idx, nbins = length(ws))
+    }
+
+    df_chr <- data.frame(
+      chr = chr,
+      center = centers,
+      window_bp = pmin(window_size, chrlen - ws + 1),
+      count = as.numeric(counts),
+      stringsAsFactors = FALSE
+    )
+    out_list[[chr]] <- df_chr
+  }
+
+  do.call(rbind, out_list)
+}
+
+# -----------------------------
+# 4) Compute densities for each layer and normalize
+# -----------------------------
+beds <- list(
+  "Inparalogues" = bed_inparalogues,
+  "S. mansoni Srod" = bed_smansoni_srod,
+  "Ancient" = bed_ancient,
+  "Non-duplicated" = bed_non_duplicated
+)
+
+density_list <- list()
+for (nm in names(beds)) {
+  density_df <- compute_midpoint_density(beds[[nm]], chrom_df, window_size)
+
+  if (nrow(density_df) == 0) {
+    density_list[[nm]] <- density_df
+    next
+  }
+
+  # Normalize counts
+# rescales each chromosome separately, so absolute peak heights cannot be compared.
+if (normalization == "per_mb") {
+    # Normalize by the true width of each window, including the shorter final bin.
+    density_df <- density_df %>% mutate(value = count / (window_bp / 1e6))
+  } else if (normalization == "per_chr_rel") {
+    density_df <- density_df %>%
+      group_by(chr) %>%
+      mutate(value = if (max(count) == 0) 0 else count / max(count)) %>%
+      ungroup()
+  } else {
+    density_df <- density_df %>% mutate(value = count)
+  }
+
+  density_list[[nm]] <- density_df
+}
+
+# -----------------------------
+# 5) Plot using circlize
+# -----------------------------
+chr_levels <- chrom_df$chr
+xlim_mat <- cbind(rep(1, length(chr_levels)), chrom_df$length[match(chr_levels, chrom_df$chr)])
+rownames(xlim_mat) <- chr_levels
+
+max_values <- sapply(names(density_list), function(nm) {
+  df <- density_list[[nm]]
+  if (nrow(df) == 0) return(0)
+  max(df$value, na.rm = TRUE)
+})
+names(max_values) <- names(density_list)
+max_values[max_values == 0] <- 1
+
+circos.clear()
+circos.par(
+  start.degree = 90,
+  gap.degree = 2,
+  track.margin = c(0.01, 0.01),
+  points.overflow.warning = FALSE
+)
+circos.initialize(factors = chr_levels, xlim = xlim_mat)
+
+# Chromosome label track
+circos.trackPlotRegion(
+  ylim = c(0, 1),
+  track.height = 0.08,
+  bg.border = NA,
+  panel.fun = function(x, y) {
+    sector.index <- get.cell.meta.data("sector.index")
+    xlim <- get.cell.meta.data("xlim")
+    circos.text(
+      x = mean(xlim),
+      y = 0.5,
+      labels = sector.index,
+      facing = "bending.inside",
+      cex = 1.05,
+      font = 2
+    )
+  }
+)
+
+# Subtelomeric shading track
+subtel_track_height <- 0.06
+subtel_col <- "black"
+subtel_alpha <- 0.12
+
+if (exists("subtelomeric_regions") && nrow(subtelomeric_regions) > 0) {
+  subtel_bed <- subtelomeric_regions
+
+  circos.trackPlotRegion(
+    ylim = c(0, 1),
+    track.height = subtel_track_height,
+    bg.border = NA,
+    panel.fun = function(x, y) {
+      sector <- get.cell.meta.data("sector.index")
+      xlim <- get.cell.meta.data("xlim")
+      df_sub <- subtel_bed[subtel_bed$chr == sector, , drop = FALSE]
+      if (nrow(df_sub) == 0) return(NULL)
+
+      for (r in seq_len(nrow(df_sub))) {
+        s <- max(df_sub$start[r], xlim[1])
+        e <- min(df_sub$end[r], xlim[2])
+        if (s <= e) {
+          circos.rect(
+            xleft = s, ybottom = 0, xright = e, ytop = 1,
+            sector.index = sector,
+            col = scales::alpha(subtel_col, subtel_alpha),
+            border = NA
+          )
+        }
+      }
+    }
+  )
+}
+
+# Function to add one density track
+
+add_density_track <- function(density_df, maxval, col, track_height) {
+  circos.trackPlotRegion(
+    ylim = c(0, maxval),
+    track.height = track_height,
+    bg.border = "black",
+    panel.fun = function(x, y) {
+      chr <- get.cell.meta.data("sector.index")
+      xlim <- get.cell.meta.data("xlim")
+      df_chr <- density_df[density_df$chr == chr, , drop = FALSE]
+      if (nrow(df_chr) == 0) return(NULL)
+
+      xs <- df_chr$center
+      ys <- df_chr$value
+
+      xs_poly <- c(xlim[1], xs, xlim[2], xlim[2], xlim[1])
+      ys_poly <- c(0, ys, 0, 0, 0)
+
+      circos.lines(xs_poly, ys_poly, col = NA)
+      circos.polygon(xs_poly, ys_poly, border = NA, col = col)
+      circos.lines(
+        c(xlim[1], xs, xlim[2]),
+        c(0, ys, 0),
+        col = scales::alpha(col, 0.9),
+        lwd = 1
+      )
+    }
+  )
+}
+
+layer_order <- intersect(layer_names, names(density_list))
+if (length(layer_order) == 0) {
+  stop("No density layers available to plot.")
+}
+
+for (nm in layer_order) {
+  df <- density_list[[nm]]
+  maxv <- max_values[nm]
+  col_to_use <- if (!is.na(cols_named[nm])) cols_named[nm] else "#000000"
+  add_density_track(df, maxv, col_to_use, track_height_each)
+}
+
+# Legend
+legend_colors <- unname(cols_named[layer_order])
+
+legend(
+  "topright",
+  legend = unname(legend_labels_named[layer_order]),
+  fill = legend_colors,
+  bty = "n",
+  cex = 0.9,
+  inset = c(0.02, 0.02)
+)
+
+message("Done. normalization = ", normalization, "; window_size = ", window_size)
+
+# -----------------------------
+# CLOSE DEVICE
+# -----------------------------
+dev.off()
+
+```
+
+# Prepare data for link plots
+
+```{r}
+
+
+# Convert groups containing exactly two rows into paired coordinates.
+# IMPORTANT: groups with >2 genes are excluded entirely from link plots.
+
+inparalogues_positions_pairs_wide <- inparalogues_positions %>%
+  dplyr::group_by(V1) %>%
+  dplyr::filter(dplyr::n() == 2) %>%
+  dplyr::ungroup() %>%
+  dplyr::arrange(V1) %>%
+  dplyr::group_by(V1) %>%
+  dplyr::mutate(member = dplyr::row_number()) %>%
+  dplyr::ungroup() %>%
+  tidyr::pivot_wider(
+    id_cols = V1,
+    names_from = member,
+    values_from = c(chr, start, end, strand),
+    names_sep = ""
+  )
+
+
+ancient_positions_pairs_wide <- ancient_positions %>%
+  dplyr::group_by(V1) %>%
+  dplyr::filter(dplyr::n() == 2) %>%
+  dplyr::ungroup() %>%
+  dplyr::arrange(V1) %>%
+  dplyr::group_by(V1) %>%
+  dplyr::mutate(member = dplyr::row_number()) %>%
+  dplyr::ungroup() %>%
+  tidyr::pivot_wider(
+    id_cols = V1,
+    names_from = member,
+    values_from = c(chr, start, end, strand),
+    names_sep = ""
+  )
+
+smansoni_rodhaini_positions_pairs_wide <- smansoni_srod_positions %>%
+  dplyr::group_by(V1) %>%
+  dplyr::filter(dplyr::n() == 2) %>%
+  dplyr::ungroup() %>%
+  dplyr::arrange(V1) %>%
+  dplyr::group_by(V1) %>%
+  dplyr::mutate(member = dplyr::row_number()) %>%
+  dplyr::ungroup() %>%
+  tidyr::pivot_wider(
+    id_cols = V1,
+    names_from = member,
+    values_from = c(chr, start, end, strand),
+    names_sep = ""
+  )
+
+```
+
+```{r}
+
+# Flag a pair as subtelomeric when EITHER member overlaps any subtelomeric interval.
+# This tests any genomic overlap, not whether the midpoint or entire gene is inside.
+annotate_subtel_pair<- function(duplications, subtel_pos = subtelomeric_regions){
+df<- duplications
+subtel<- subtel_pos
+# Your main dataframe
+df_gr1 <- GRanges(
+  seqnames = df$chr1,
+  ranges = IRanges(start = df$start1, end = df$end1)
+)
+
+df_gr2 <- GRanges(
+  seqnames = df$chr2,
+  ranges = IRanges(start = df$start2, end = df$end2)
+)
+
+# Subtelomeric regions
+subtel_gr <- GRanges(
+  seqnames = subtel$chr,
+  ranges = IRanges(start = subtel$start, end = subtel$end)
+)
+
+# Check overlaps
+hits1 <- overlapsAny(df_gr1, subtel_gr)
+hits2 <- overlapsAny(df_gr2, subtel_gr)
+
+# Add columns back to dataframe
+df$overlap_chr1 <- hits1
+df$overlap_chr2 <- hits2
+df$overlaps_subtelomeric <- hits1 | hits2
+
+return(df)
+
+}
+
+inparalogues_positions_pairs_wide_subtel_annot<- annotate_subtel_pair(inparalogues_positions_pairs_wide)
+ancient_positions_pairs_wide_subtel_annot<- annotate_subtel_pair(ancient_positions_pairs_wide)
+smansoni_rodhaini_positions_pairs_wide_subtel_annot<- annotate_subtel_pair(smansoni_rodhaini_positions_pairs_wide)
+
+
+```
+
+```{r}
+# Draw one ribbon per two-gene group, colored by subtelomeric overlap.
+plot_links_chr_names_only <- function(chrom_df, pairs_wide,
+                                      link_color_true = "#E41A1C",
+                                      link_color_false = "#377EB8",
+                                      link_alpha = 0.45,
+                                      border_alpha = 0.95,
+                                      ribbon_h = 0.08,
+                                      border_lwd = 1.0,
+                                      gap.degree = 2,
+                                      track_height_mm = 8,
+                                      show_chr_bars = TRUE,
+                                      chr_bar_height_mm = 2,
+                                      chr_bar_col = NA,
+                                      chr_bar_border = "black",
+                                      show_legend = TRUE,
+                                      verbose = TRUE,
+                                      start.degree = 90,
+                                      save_png = FALSE,
+                                      file_name = "circos_links.png") {
+
+  req <- c("chr1", "start1", "end1", "chr2", "start2", "end2", "overlaps_subtelomeric")
+  if (!all(req %in% colnames(pairs_wide))) {
+    stop("pairs_wide must contain: chr1,start1,end1,chr2,start2,end2,overlaps_subtelomeric")
+  }
+  if (!all(c("chr", "length") %in% colnames(chrom_df))) {
+    stop("chrom_df must contain: chr, length")
+  }
+
+  pairs <- pairs_wide
+  pairs$chr1 <- as.character(pairs$chr1)
+  pairs$chr2 <- as.character(pairs$chr2)
+  pairs$start1 <- as.numeric(pairs$start1)
+  pairs$end1 <- as.numeric(pairs$end1)
+  pairs$start2 <- as.numeric(pairs$start2)
+  pairs$end2 <- as.numeric(pairs$end2)
+  pairs$overlaps_subtelomeric <- as.logical(pairs$overlaps_subtelomeric)
+
+  idx1 <- which(pairs$start1 > pairs$end1)
+  if (length(idx1)) {
+    pairs[idx1, c("start1", "end1")] <- pairs[idx1, c("end1", "start1")]
+    if (verbose) message("Swapped start1/end1 for ", length(idx1), " rows")
+  }
+
+  idx2 <- which(pairs$start2 > pairs$end2)
+  if (length(idx2)) {
+    pairs[idx2, c("start2", "end2")] <- pairs[idx2, c("end2", "start2")]
+    if (verbose) message("Swapped start2/end2 for ", length(idx2), " rows")
+  }
+
+  chr_levels <- as.character(chrom_df$chr)
+  xlim_mat <- cbind(
+    rep(1, length(chr_levels)),
+    chrom_df$length[match(chr_levels, chrom_df$chr)]
+  )
+  rownames(xlim_mat) <- chr_levels
+
+  if (isTRUE(save_png)) {
+    png(filename = file_name, width = 8, height = 8, units = "in", res = 300)
+    on.exit({
+      if (dev.cur() > 1) dev.off()
+    }, add = TRUE)
+  }
+
+  circos.clear()
+  circos.par(
+    start.degree = start.degree,
+    gap.degree = gap.degree,
+    track.margin = c(0.01, 0.01),cell.padding = c(0, 0, 0, 0),
+    points.overflow.warning = FALSE
+  )
+  circos.initialize(factors = chr_levels, xlim = xlim_mat)
+
+  # Chromosome name track
+  circos.trackPlotRegion(
+    ylim = c(0, 1),
+    track.height = convert_height(track_height_mm, "mm"),
+    bg.border = NA,
+    panel.fun = function(x, y) {
+      si <- get.cell.meta.data("sector.index")
+      xlim <- get.cell.meta.data("xlim")
+      circos.text(
+        x = mean(xlim),
+        y = 0.5,
+        labels = si,
+        facing = "bending.inside",
+        cex = 1.05,
+        font = 2
+      )
+    }
+  )
+
+  # Chromosome boundary bars
+  if (isTRUE(show_chr_bars)) {
+    circos.trackPlotRegion(
+      ylim = c(0, 1),
+      track.height = convert_height(chr_bar_height_mm, "mm"),
+      bg.col = chr_bar_col,
+      bg.border = chr_bar_border,
+      panel.fun = function(x, y) {
+        xlim <- get.cell.meta.data("xlim")
+        circos.rect(
+          xleft = xlim[1], ybottom = 0,
+          xright = xlim[2], ytop = 1,
+          col = chr_bar_col,
+          border = chr_bar_border
+        )
+      }
+    )
+  }
+
+  # Adaptive ribbon spacing
+  n_sectors <- length(chr_levels)
+  total_gap_deg <- gap.degree * n_sectors
+  usable_deg <- 360 - total_gap_deg
+  lens <- chrom_df$length[match(chr_levels, chrom_df$chr)]
+  total_len <- sum(lens)
+  sector_deg <- (lens / total_len) * usable_deg
+  cum_start <- cumsum(c(0, sector_deg))[1:n_sectors]
+  sector_mid_deg <- (start.degree - (cum_start + sector_deg / 2)) %% 360
+  names(sector_mid_deg) <- chr_levels
+
+  skipped <- integer(0)
+  min_frac <- 0.20
+  same_chr_boost <- 1.4
+
+  for (i in seq_len(nrow(pairs))) {
+    r <- pairs[i, ]
+
+    if (any(is.na(r[req[1:6]]))) {
+      skipped <- c(skipped, i)
+      next
+    }
+    if (!(r$chr1 %in% chr_levels) || !(r$chr2 %in% chr_levels)) {
+      skipped <- c(skipped, i)
+      next
+    }
+
+    len1 <- chrom_df$length[match(r$chr1, chrom_df$chr)]
+    len2 <- chrom_df$length[match(r$chr2, chrom_df$chr)]
+    if (is.na(len1) || is.na(len2) ||
+        r$start1 < 0 || r$end1 > len1 ||
+        r$start2 < 0 || r$end2 > len2) {
+      skipped <- c(skipped, i)
+      next
+    }
+
+    mid1 <- sector_mid_deg[r$chr1]
+    mid2 <- sector_mid_deg[r$chr2]
+    ang_diff <- abs(mid1 - mid2)
+    if (ang_diff > 180) ang_diff <- 360 - ang_diff
+
+    frac <- min_frac + (1 - min_frac) * (1 - ang_diff / 180)
+    h_i <- ribbon_h * frac
+    if (r$chr1 == r$chr2) h_i <- h_i * same_chr_boost
+
+    pair_col <- if (isTRUE(r$overlaps_subtelomeric)) {
+      link_color_true
+    } else {
+      link_color_false
+    }
+
+    col_fill <- grDevices::adjustcolor(pair_col, alpha.f = link_alpha)
+    col_border <- grDevices::adjustcolor(pair_col, alpha.f = border_alpha)
+
+    circos.link(
+      sector.index1 = r$chr1,
+      point1 = c(r$start1, r$end1),
+      sector.index2 = r$chr2,
+      point2 = c(r$start2, r$end2),
+      col = col_fill,
+      border = col_border,
+      lwd = border_lwd,
+      h = h_i
+    )
+  }
+
+  if (show_legend) {
+    par(xpd = TRUE)
+    legend(
+      "topright",
+      legend = c("Subtelomeric overlap", "No subtelomeric overlap"),
+      fill = c(
+        grDevices::adjustcolor(link_color_true, alpha.f = link_alpha),
+        grDevices::adjustcolor(link_color_false, alpha.f = link_alpha)
+      ),
+      border = c(
+        grDevices::adjustcolor(link_color_true, alpha.f = border_alpha),
+        grDevices::adjustcolor(link_color_false, alpha.f = border_alpha)
+      ),
+      bty = "n",
+      inset = 0.02
+    )
+    par(xpd = FALSE)
+  }
+
+  if (verbose) {
+    message("Plotted: ", nrow(pairs) - length(skipped), " links; skipped: ", length(skipped))
+    if (length(skipped) > 0) {
+      message("Skipped indices (first 10): ", paste(head(skipped, 10), collapse = ", "))
+    }
+    if (isTRUE(save_png)) {
+      message("Saved plot to: ", file_name)
+    }
+  }
+
+  invisible(list(plotted = nrow(pairs) - length(skipped), skipped = skipped))
+}
+```
+
+```{r}
+
+plot_links_chr_names_only(chrom_df, inparalogues_positions_pairs_wide_subtel_annot,
+                          ribbon_h = 2,    # bigger baseline so adaptive scaling is visible
+                          gap.degree = 3,
+                          start.degree = 90,
+                          link_alpha = 0.5, save_png = TRUE,
+                                      file_name = "Inparalogues_circos_links.png")
+
+plot_links_chr_names_only(chrom_df, smansoni_rodhaini_positions_pairs_wide_subtel_annot,
+                          ribbon_h = 2,    # bigger baseline so adaptive scaling is visible
+                          gap.degree = 3,
+                          start.degree = 90,
+                          link_alpha = 0.5, save_png = TRUE,
+                                      file_name = "smansoni_rodhaini_circos_links.png")
+
+plot_links_chr_names_only(chrom_df, ancient_positions_pairs_wide_subtel_annot,
+                          ribbon_h = 2,    # bigger baseline so adaptive scaling is visible
+                          gap.degree = 3,
+                          start.degree = 90,
+                          link_alpha = 0.5, save_png = TRUE,
+                                      file_name = "Ancient_circos_links.png")
+
+
+```
+
+```{r}
+
+
+pairs_wide<- rbind(inparalogues_positions_pairs_wide %>%
+                  dplyr::mutate(group = "Inparalogues"),
+                  smansoni_rodhaini_positions_pairs_wide %>%
+                  dplyr::mutate(group = "mansoni_rodhaini"),
+                  ancient_positions_pairs_wide %>%
+                  dplyr::mutate(group = "Ancient")) %>%
+dplyr::filter(chr1 != "SM_V10_WSR" & chr2 != "SM_V10_WSR") # dont work with W chr
+
+
+# Fraction of retained TWO-MEMBER groups whose genes share a chromosome.
+
+prop_same_chr_df <- pairs_wide %>%
+  dplyr::group_by(group) %>%
+  dplyr::summarise(
+    count = n(),
+    count_same = sum(chr1 == chr2),
+    prop_same = count_same / count,
+    lower = binom.test(count_same, count)$conf.int[1],
+    upper = binom.test(count_same, count)$conf.int[2],
+    .groups = "drop"
+  ) %>%
+  dplyr::mutate(group = ifelse(group == "mansoni_rodhaini", "S.mansoni-S.rodhaini",
+                               ifelse(group == "Ancient", "Ancient paralogues", group))) %>%
+  dplyr::mutate(
+    group = factor(group,
+                   levels = c("Inparalogues",
+                              "S.mansoni-S.rodhaini",
+                              "Ancient paralogues"))
+  )
+
+cols_named_bar_plots<- c(
+  "Inparalogues"     = "#F8766D",
+  "S.mansoni-S.rodhaini"  = "#7CAE00",
+  "Ancient paralogues"          = "#00BFC4",
+  "Non-duplicated"   = "#C77CFF"
+)
+
+prop_same_chr_plot<- ggplot(prop_same_chr_df, aes(x = group, y = prop_same, fill = group)) +
+  geom_col() +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.2) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 10),
+    axis.title = element_text(size = 18), axis.title.x = element_blank(),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) +
+  ylab("Proportion on the same chromosome") +
+  scale_fill_manual(values = cols_named_bar_plots)
+
+ggsave("prop_same_chr_plot.png", prop_same_chr_plot,
+       width = 8, height = 6, dpi = 300)
+
+
+
+
+x <- prop_same_chr_df$count_same
+n <- prop_same_chr_df$count
+
+names(x) <- prop_same_chr_df$group
+names(n) <- prop_same_chr_df$group   # not strictly required, but cleaner
+
+# Pairwise proportion tests WITHOUT multiple-comparison adjustment.
+
+pairwise.prop.test(
+  x = x,
+  n = n,
+  p.adjust.method = "none"
+)
+
+```
+
+```{r}
+# Fraction of two-member groups whose genes have matching annotated strands.
+
+prop_same_strand <- pairs_wide %>%
+  dplyr::group_by(group) %>%
+  dplyr::summarise(
+    count = n(),
+    count_same = sum(strand1 == strand2),
+    prop_same = count_same / count,
+    lower = binom.test(count_same, count)$conf.int[1],
+    upper = binom.test(count_same, count)$conf.int[2],
+    .groups = "drop"
+  ) %>%
+  dplyr::mutate(group = ifelse(group == "mansoni_rodhaini", "S.mansoni-S.rodhaini",
+                               ifelse(group == "Ancient", "Ancient paralogues", group))) %>%
+  dplyr::mutate(
+    group = factor(group,
+                   levels = c("Inparalogues",
+                              "S.mansoni-S.rodhaini",
+                              "Ancient paralogues"))
+  )
+
+cols_named_bar_plots<- c(
+  "Inparalogues"     = "#F8766D",
+  "S.mansoni-S.rodhaini"  = "#7CAE00",
+  "Ancient paralogues"          = "#00BFC4",
+  "Non-duplicated"   = "#C77CFF"
+)
+
+prop_same_strand_plot<- ggplot(prop_same_strand, aes(x = group, y = prop_same, fill = group)) +
+  geom_col() +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.2) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 10),
+    axis.title = element_text(size = 18), axis.title.x = element_blank(),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) +
+  ylab("Proportion on the same strand") +
+  scale_fill_manual(values = cols_named_bar_plots)
+
+ggsave("prop_same_strand_plot.png", prop_same_strand_plot,
+       width = 8, height = 6, dpi = 300)
+
+
+x <- prop_same_strand$count_same
+n <- prop_same_strand$count
+
+names(x) <- prop_same_strand$group
+names(n) <- prop_same_strand$group   # not strictly required, but cleaner
+
+pairwise.prop.test(
+  x = x,
+  n = n,
+  p.adjust.method = "none"
+)
+
+
+
+```
+
+```{r}
+# Convert subtelomeric regions to GRanges
+gr_subtel <- makeGRangesFromDataFrame(
+  subtelomeric_regions,
+  seqnames.field = "chr",
+  start.field = "start",
+  end.field = "end",
+  keep.extra.columns = TRUE
+)
+
+
+
+#       WHAT % OF THE GENOME IS ACTUALLY SUBTELOMERIC         #
+
+
+total_length_of_subtel<- sum(width(reduce(gr_subtel)))
+
+total_length_of_genome <- sum(chrom_df$length)
+
+# Ensure the annotated subtelomeric regions fall within the included chromosomes.
+stopifnot(all(as.character(seqnames(gr_subtel)) %in% chrom_df$chr))
+stopifnot(all(end(gr_subtel) <= chrom_df$length[
+  match(as.character(seqnames(gr_subtel)), chrom_df$chr)]))
+
+proportion_of_genome_that_is_subtel<- total_length_of_subtel / total_length_of_genome
+
+proportion_of_genome_that_is_subtel
+
+# Bind all positions together
+inparalogues_positions_gr <- inparalogues_positions %>%
+  dplyr::select(chr, start, end) %>%
+  dplyr::mutate(group = "Inparalogues")
+
+smansoni_srod_positions_gr <- smansoni_srod_positions %>%
+  dplyr::select(chr, start, end) %>%
+  dplyr::mutate(group = "mansoni_rodhaini")
+
+ancient_positions_gr <- ancient_positions %>%
+  dplyr::select(chr, start, end) %>%
+  dplyr::mutate(group = "Ancient")
+
+all_positions_gr <- rbind(
+  inparalogues_positions_gr,
+  smansoni_srod_positions_gr,
+  ancient_positions_gr
+) %>%
+  dplyr::filter(!is.na(end))
+
+# Convert to GRanges
+# Convert gene intervals into GRanges for overlap detection.
+all_positions_gr <- makeGRangesFromDataFrame(
+  all_positions_gr,
+  seqnames.field = "chr",
+  start.field = "start",
+  end.field = "end",
+  keep.extra.columns = TRUE
+)
+
+# Remove W chromosome
+all_positions_gr <- all_positions_gr[seqnames(all_positions_gr) != "SM_V10_WSR"]
+
+# Find overlaps with subtelomeric regions
+hits <- findOverlaps(all_positions_gr, gr_subtel, ignore.strand = TRUE)
+
+in_subtel <- rep(FALSE, length(all_positions_gr))
+in_subtel[unique(queryHits(hits))] <- TRUE
+
+df <- data.frame(
+  group = mcols(all_positions_gr)$group,
+  in_subtel = in_subtel
+)
+
+# Summarise by group
+per_group <- df %>%
+  dplyr::group_by(group) %>%
+  dplyr::summarise(
+    total = n(),
+    count_subtel = sum(in_subtel),
+    prop_subtel = count_subtel / total,
+    lower = binom.test(count_subtel, total)$conf.int[1],
+    upper = binom.test(count_subtel, total)$conf.int[2],
+    .groups = "drop"
+  ) %>%
+  dplyr::mutate(group = ifelse(group == "mansoni_rodhaini", "S.mansoni-S.rodhaini",
+                               ifelse(group == "Ancient", "Ancient paralogues", group))) %>%
+  dplyr::mutate(
+    group = factor(group,
+                   levels = c("Inparalogues",
+                              "S.mansoni-S.rodhaini",
+                              "Ancient paralogues"))
+  )
+
+#print(per_group)
+cols_named_bar_plots<- c(
+  "Inparalogues"     = "#F8766D",
+  "S.mansoni-S.rodhaini"  = "#7CAE00",
+  "Ancient paralogues"          = "#00BFC4",
+  "Non-duplicated"   = "#C77CFF"
+)
+
+# Plot
+per_group_subtel_plot<- ggplot(per_group, aes(x = group, y = prop_subtel, fill = group)) +
+  geom_col() +
+  geom_errorbar(aes(ymin = lower, ymax = upper), width = 0.2) +
+  labs(
+    x = "Group",
+    y = "Proportion in subtelomeric regions"
+  ) +
+  theme(
+    axis.text.y = element_text(size = 14),
+    axis.text.x = element_text(size = 10),
+    axis.title = element_text(size = 18), axis.title.x = element_blank(),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) +
+  scale_fill_manual(values = cols_named_bar_plots)
+
+ggsave("per_group_subtel_plot.png", per_group_subtel_plot,
+       width = 8, height = 6, dpi = 300)
+
+# Pairwise proportion test
+x <- per_group$count_subtel
+n <- per_group$total
+
+names(x) <- per_group$group
+names(n) <- per_group$group
+
+pairwise.prop.test(
+  x = x,
+  n = n,
+  p.adjust.method = "none"
+)
+
+
+```
+
+```{r}
+
+# I also want a plot showing the groups with the largest number of copies 
+
+# Combine duplication-group membership for group-size summaries.
+# V1 is the homology group, V3 is the gene ID
+all_duplications<- rbind(dplyr::select(inparalogues, V1, V3) %>%
+                           mutate(type = "Inparalogues"),
+                         dplyr::select(smansoni_srod_inparalogues, V1, V3) %>%
+                           mutate(type = "S.mansoni-S.rodhaini"),
+                         dplyr::select(ancient_paralogues, V1, V3) %>%
+                           mutate(type = "Ancient paralogues")) %>%
+  group_by(type, V1) %>%
+  mutate(number_in_group = n()) %>%
+         ungroup() 
+
+cols_named_bar_plots<- c(
+  "Inparalogues"     = "#F8766D",
+  "S.mansoni-S.rodhaini"  = "#7CAE00",
+  "Ancient paralogues"          = "#00BFC4",
+  "Non-duplicated"   = "#C77CFF"
+)
+
+most_duplicated_paralogous_groups_in_mansoni<- ggplot(all_duplications %>%
+         arrange(desc(number_in_group)) %>%
+         distinct(type, V1, .keep_all = TRUE) %>%
+         slice_head(n = 20) %>%
+           filter(number_in_group > 4),
+       aes(y = reorder(V1, number_in_group),
+           x = number_in_group, fill =type)) +
+  geom_bar(stat = "identity") + 
+  scale_fill_manual(values = cols_named_bar_plots) + theme_minimal() +
+  ylab("Paralogous groups") + xlab("# of S.mansoni genes in group") +
+    theme(
+    axis.text.y = element_text(size = 8),
+    axis.text.x = element_text(size = 10),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+most_duplicated_paralogous_groups_in_mansoni
+
+
+ggplot(all_duplications %>%
+         distinct(type, V1, .keep_all = TRUE) %>%
+         filter(number_in_group < 10),
+       aes(x = number_in_group,
+           fill = type)) + 
+  geom_density(alpha = 0.5)
+
+
+
+# Match published plexin-associated IDs to duplication categories.
+
+# These are the plexins defined by Brann et al 2024: doi: 10.1186/s12864-024-10032-8
+# I just added whether they are inparalogues, S.mansoni-clade duplications or ancient duplications
+plexin_subtelomeric_paper_sup_fig9<- read.csv("../plexin_containing_subtelomeric_domain_paper.csv") %>%
+  mutate(gene = sub("\\..", "", plextrin_containing)) %>%
+  distinct(gene) %>%
+  mutate(duplication = ifelse(gene %in% inparalogues$V3, "Inparalogues",
+                              ifelse(gene %in% smansoni_srod_inparalogues$V3, "S.mansoni-S.rodhaini",
+                                     ifelse(gene %in% ancient_paralogues$V3, "Ancient paralogues", "Non-duplicated")))) %>%
+        mutate(duplication = factor(duplication,
+                        levels = c("Inparalogues",
+                                   "S.mansoni-S.rodhaini",
+                                   "Ancient paralogues",
+                                   "Non-duplicated")))
+
+all_duplications %>%
+  filter(V3 %in% plexin_subtelomeric_paper_sup_fig9$gene)
+
+
+most_duplicated_plexin_paralogous_groups_in_mansoni<- ggplot(all_duplications %>%
+           filter(V3 %in% plexin_subtelomeric_paper_sup_fig9$gene) %>%
+         arrange(desc(number_in_group)) %>%
+         distinct(type, V1, .keep_all = TRUE),
+       aes(y = reorder(V1, number_in_group),
+           x = number_in_group, fill =type)) +
+  geom_bar(stat = "identity") + 
+  scale_fill_manual(values = cols_named_bar_plots) + theme_minimal() + 
+  ylab("Plexin paralogous groups") + xlab("# of S.mansoni genes in group") + 
+    theme(
+    axis.text.y = element_text(size = 8),
+    axis.text.x = element_text(size = 10),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+most_duplicated_plexin_paralogous_groups_in_mansoni
+
+most_duplicated_paralogous_groups_in_mansoni
+
+
+
+ggsave("most_duplicated_paralogous_groups_in_mansoni.png", most_duplicated_paralogous_groups_in_mansoni,
+       width = 8, height = 6, dpi = 300)
+
+
+ggsave("most_duplicated_plexin_paralogous_groups_in_mansoni.png", most_duplicated_plexin_paralogous_groups_in_mansoni,
+       width = 8, height = 6, dpi = 300)
+
+```
+```{r}
+
+
+# Bind all positions together
+inparalogues_positions_gr_with_names <- inparalogues_positions %>%
+  dplyr::select(chr, start, end, V1, V3) %>%
+  dplyr::mutate(group = "Inparalogues")
+
+smansoni_srod_positions_gr_with_names <- smansoni_srod_positions %>%
+  dplyr::select(chr, start, end, V1, V3) %>%
+  dplyr::mutate(group = "mansoni_rodhaini")
+
+ancient_positions_gr_with_names <- ancient_positions %>%
+  dplyr::select(chr, start, end, V1, V3) %>%
+  dplyr::mutate(group = "Ancient")
+
+all_positions_gr_with_names <- rbind(
+  inparalogues_positions_gr_with_names,
+  smansoni_srod_positions_gr_with_names,
+  ancient_positions_gr_with_names
+) %>%
+  dplyr::filter(!is.na(end))
+
+# Convert to GRanges
+all_positions_gr_with_names <- makeGRangesFromDataFrame(
+  all_positions_gr_with_names,
+  seqnames.field = "chr",
+  start.field = "start",
+  end.field = "end",
+  keep.extra.columns = TRUE
+)
+
+# Interactive inspection only; View() may be inappropriate for noninteractive knitting.
+View(all_positions_gr_with_names
+     )
+
+
+# Remove W chromosome
+all_positions_gr_with_names <- all_positions_gr_with_names[seqnames(all_positions_gr_with_names) != "SM_V10_WSR"]
+
+# Find overlaps with subtelomeric regions
+hits <- findOverlaps(all_positions_gr_with_names, gr_subtel, ignore.strand = TRUE)
+
+in_subtel <- rep(FALSE, length(all_positions_gr_with_names))
+in_subtel[unique(queryHits(hits))] <- TRUE
+
+duplications_in_subtel <- data.frame(
+  group = mcols(all_positions_gr_with_names)$group,
+  in_subtel = in_subtel,
+  V1 = mcols(all_positions_gr_with_names)$V1,
+  V3 = mcols(all_positions_gr_with_names)$V3
+) %>%
+  filter(in_subtel == TRUE)
+
+# A group is marked subtelomeric if ANY member overlaps; this is not a
+# measure of the proportion of that group lying in subtelomeric sequence.
+top_duplicated_genes<-all_duplications %>%
+         arrange(desc(number_in_group)) %>%
+         distinct(type, V1, .keep_all = TRUE) %>%
+  filter(number_in_group >= 4) %>%
+  mutate(subtel = ifelse(
+    paste(type, V1) %in% paste(
+      recode(duplications_in_subtel$group,
+             "mansoni_rodhaini" = "S.mansoni-S.rodhaini",
+             "Ancient" = "Ancient paralogues"),
+      duplications_in_subtel$V1),
+    "Subtelomeric", "Chromosome body"))
+
+
+```
+
+```{r}
+
+
+# Make a density plot with the number of paralogues per group for each age category
+
+all_duplications <- rbind(dplyr::select(inparalogues_positions, c(V1, gene, seqnames, start, end)) %>%
+                       mutate(type = "Inparalogues"),
+                     dplyr::select(smansoni_srod_positions, c(V1, gene, seqnames, start, end)) %>%
+                       mutate(type = "S.mansoni-S.rodhaini"),
+                                   dplyr::select(ancient_positions, c(V1, gene, seqnames, start, end)) %>%
+                       mutate(type = "Ancient paralogues")) %>%
+  group_by(type, V1) %>%
+  mutate(genes_per_homology_group = n()) %>%
+  ungroup()
+
+
+#ggplot(duplications,
+#       aes(x = genes_per_homology_group, fill = type)) + 
+#  geom_histogram(alpha = 0.5, bins = length(unique(duplications$genes_per_homology_group)))
+
+
+# So the majority are just pairs of duplications - and the more recent duplications have more copies per group (probably because they havent been removed yet)
+# One observation per duplication group, not per gene (avoids size weighting).
+number_of_genes_per_group_density<- ggplot(
+  all_duplications %>% distinct(type, V1, genes_per_homology_group),
+       aes(x = genes_per_homology_group, fill = type)) + 
+  geom_density(alpha = 0.8) + 
+  scale_fill_manual(values = cols_named_bar_plots) + 
+  scale_x_continuous(breaks = seq(
+    floor(min(all_duplications$genes_per_homology_group, na.rm = TRUE)),
+    ceiling(max(all_duplications$genes_per_homology_group, na.rm = TRUE)),
+    by = 1
+  )) + xlab("# of genes in the paralogous group") + 
+      theme(
+    axis.text.y = element_text(size = 8),
+    axis.text.x = element_text(size = 10),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  )
+
+
+number_of_genes_per_group_density
+
+ggsave("number_of_genes_per_group_density.jpg",
+       number_of_genes_per_group_density,
+       height = 8, width = 16, dpi = 300)
+
+#
+
+number_of_genes_paralogous_group_violin<- ggplot(
+  all_duplications %>%
+    distinct(type, genes_per_homology_group, V1) %>%
+    mutate(
+      type = factor(
+        type,
+        levels = c(
+          "Inparalogues",
+          "S.mansoni-S.rodhaini",
+          "Ancient paralogues"
+        )
+      )
+    ),
+  aes(x = type, y = genes_per_homology_group, fill = type)
+) +
+  geom_violin() +
+  theme(
+    axis.text.y = element_text(size = 8),
+    axis.text.x = element_text(size = 8),
+    axis.title = element_text(size = 18),
+    legend.title = element_text(size = 14),
+    legend.text = element_text(size = 12),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "black")
+  ) +
+  ylab("# of genes in the paralogous group") + scale_fill_manual(values = cols_named_bar_plots) 
+
+number_of_genes_paralogous_group_violin
+
+ggsave("number_of_genes_paralogous_group_violin.jpg",
+       number_of_genes_paralogous_group_violin,
+       height = 8, width = 8, dpi = 300)
+
+#
+
+duplications_stats<- all_duplications %>%
+  distinct(type, genes_per_homology_group, V1) 
+
+# Compare group-size distributions with pairwise Wilcoxon tests.
+
+pairwise.wilcox.test(
+  duplications_stats$genes_per_homology_group,
+  duplications_stats$type,
+  p.adjust.method = "BH"
+)
+
+pairwise.wilcox.test(
+  duplications_stats$genes_per_homology_group,
+  duplications_stats$type,
+  p.adjust.method = "none"
+)
+
+```
