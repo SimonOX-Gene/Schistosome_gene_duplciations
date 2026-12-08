@@ -1,0 +1,145 @@
+---
+title: "miracidia_tegumentscvelo"
+output: html_document
+date: "2026-04-09"
+---
+
+```{r, message=FALSE}
+library(remotes)
+library(Seurat)
+library(tidyverse)
+library(scales)
+library(plotly)
+theme_set(theme_bw())
+```
+
+```{r}
+scvelo_obj <- readRDS(file = "/Users/teresa.attenborough/r_projects/miracidia/mira.big.forvelo.no.integrate.rds")
+```
+
+```{r}
+simon_obj <- readRDS(file = "/Users/teresa.attenborough/r_projects/miracidia/Tess_miracidia_all_clusters_reclustered_tegument.rds")
+```
+
+```{r}
+simon_obj$simon_clusters <-simon_obj@active.ident 
+
+test <-  as.data.frame(simon_obj[["umap"]]@cell.embeddings)
+test <- tibble::rownames_to_column(test, "cell_list")
+
+simon_obj$umap_1 <-test$umap_1
+simon_obj$umap_2 <-test$umap_2
+simon_obj$cell_list <-test$cell_list 
+```
+
+
+```{r}
+simon_obj_sample1 <- subset(x = simon_obj, subset = orig.ident == "miracell10376068")
+
+simon_obj_sample2 <- subset(x = simon_obj, subset = orig.ident == "miracell10376069")
+simon_obj_sample3 <- subset(x = simon_obj, subset = orig.ident == "miracell10376070")
+
+simon_obj_sample4 <- subset(x = simon_obj, subset = orig.ident == "miracell10376067")
+```
+
+```{r}
+table(simon_obj$orig.ident)
+```
+
+
+```{r}
+table(simon_obj$merged_tegument_add)
+```
+
+
+```{r}
+DimPlot(simon_obj)
+```
+
+
+
+
+```{r}
+mira.big.forvelo <- merge(commCells_sample1, y = c(commCells_sample2, commCells_sample3, commCells_sample4), add.cell.ids = c("Sample 1", "Sample 2", "Sample 3", "Sample 4"), project = "run1.combined")
+mira.big.forvelo
+mira.big.forvelo <- JoinLayers(mira.big.forvelo, assay = "sf")
+
+```
+
+
+
+And now export of velocity analysis
+```{r}
+write.csv(x = mira.big.forvelo@meta.data, file = 'meta_filtered_fromOG_mira_big_forvelo_v10_simon.csv')
+write.csv(x = t(as.matrix(LayerData(mira.big.forvelo, assay = "sf", layer = "counts"))), file = 'spliced_raw_filtered_fromOG_mira_big_forvelo_v10_simon.csv')
+write.csv(x = t(as.matrix(LayerData(mira.big.forvelo, assay = "uf", layer = "counts"))), file = 'unspliced_raw_filtered_fromOG_mira_big_forvelo_v10_simon.csv')
+saveRDS(mira.big.forvelo, file = "mira.big.forvelo.simon.rds")
+
+```
+
+
+```{r}
+mira.big.forvelo.simon <- readRDS(file = "/Users/teresa.attenborough/r_projects/mira.big.forvelo.simon.rds")
+```
+
+
+```{r}
+table(mira.big.forvelo.simon$simon_clusters)
+```
+
+
+```{r}
+mira.big.forvelo.simon <- subset(x = mira.big.forvelo.simon, subset = simon_clusters == "Tegument MS1" | simon_clusters == "Tegument MS2")
+```
+
+```{r}
+table(mira.big.forvelo.simon$merged_tegument_add)
+```
+
+
+```{r}
+mira.big.forvelo.simon <- subset(x = mira.big.forvelo.simon, subset = merged_tegument_add == "T_0" | merged_tegument_add == "T_1" | merged_tegument_add == "T_2" | merged_tegument_add == "T_3")
+
+```
+
+```{r}
+Idents(mira.big.forvelo.simon) <- mira.big.forvelo.simon@meta.data$merged_tegument_add
+
+#mira.big.forvelo.simon <- RenameIdents(mira.big.forvelo.simon, 'T_0' = "A")
+#mira.big.forvelo.simon <- RenameIdents(mira.big.forvelo.simon, 'T_1' = "B")
+#mira.big.forvelo.simon <- RenameIdents(mira.big.forvelo.simon, 'T_2' = "C")
+#mira.big.forvelo.simon <- RenameIdents(mira.big.forvelo.simon, 'T_3' = "D")
+
+mira.big.forvelo.simon <- RenameIdents(mira.big.forvelo.simon, 'T_0' = "B")
+mira.big.forvelo.simon <- RenameIdents(mira.big.forvelo.simon, 'T_1' = "D")
+mira.big.forvelo.simon <- RenameIdents(mira.big.forvelo.simon, 'T_2' = "C")
+mira.big.forvelo.simon <- RenameIdents(mira.big.forvelo.simon, 'T_3' = "A")
+mira.big.forvelo.simon$Clusters <- mira.big.forvelo.simon@active.ident
+
+```
+
+```{r}
+write.csv(x = mira.big.forvelo.simon@meta.data, file = 'meta_filtered_fromOG_mira_big_forvelo_v10_simon_teg_only_new.csv')
+write.csv(x = t(as.matrix(LayerData(mira.big.forvelo.simon, assay = "sf", layer = "counts"))), file = 'spliced_raw_filtered_fromOG_mira_big_forvelo_v10_simon_teg_only_new.csv')
+write.csv(x = t(as.matrix(LayerData(mira.big.forvelo.simon, assay = "uf", layer = "counts"))), file = 'unspliced_raw_filtered_fromOG_mira_big_forvelo_v10_simon_teg_only_new.csv')
+saveRDS(mira.big.forvelo.simon, file = "mira.big.forvelo.simon_teg_only_new.rds")
+```
+
+```{r}
+write.csv(x = mira.big.forvelo.simon@meta.data, file = 'meta_filtered_fromOG_mira_big_forvelo_v10_simon_teg_only.csv')
+write.csv(x = t(as.matrix(LayerData(mira.big.forvelo.simon, assay = "sf", layer = "counts"))), file = 'spliced_raw_filtered_fromOG_mira_big_forvelo_v10_simon_teg_only.csv')
+write.csv(x = t(as.matrix(LayerData(mira.big.forvelo.simon, assay = "uf", layer = "counts"))), file = 'unspliced_raw_filtered_fromOG_mira_big_forvelo_v10_simon_teg_only.csv')
+saveRDS(mira.big.forvelo.simon, file = "mira.big.forvelo.simon_teg_only.rds")
+```
+
+```{r}
+mira.big.forvelo.simon <- subset(x = mira.big.forvelo.simon, subset = simon_clusters == "Tegument MS1" | simon_clusters == "Tegument MS2"| simon_clusters == "Stem")
+```
+
+```{r}
+write.csv(x = mira.big.forvelo.simon@meta.data, file = 'meta_filtered_fromOG_mira_big_forvelo_v10_simon_teg_stem.csv')
+write.csv(x = t(as.matrix(LayerData(mira.big.forvelo.simon, assay = "sf", layer = "counts"))), file = 'spliced_raw_filtered_fromOG_mira_big_forvelo_v10_simon_teg_stem.csv')
+write.csv(x = t(as.matrix(LayerData(mira.big.forvelo.simon, assay = "uf", layer = "counts"))), file = 'unspliced_raw_filtered_fromOG_mira_big_forvelo_v10_simon_teg_stem.csv')
+
+
+```
