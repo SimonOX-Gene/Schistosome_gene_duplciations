@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Parse per-model lnL/omega from every RESULTS.out listed in
+#           HG.list (original awk parser).
+# Usage   : ./ParsingCODEMLresults.scp   (run in the folder with HG.list)
+# Inputs  : HG.list  homolog cluster names, one per line
+# Outputs : Todos.RESULTS.out (cluster, per-model np/lnL/omega)
+# Deps    : bash, awk, sed, paste
+# Notes   : for the M1a vs M2a LRT and NEB/BEB site extraction prefer
+#           parse_codeml_site_models.py in this folder.
+# ==========================================================================
+
+rm -f temporal*
+
+directorios=$(cat HG.list)
+for dir in $directorios
+do
+	echo "$dir"_dir
+	echo "$dir" >> temporal.0
+	awk '/^Model [0-9]+:/ {if(model!=""){print model":\t"np"\t"lnL"\t"omega} model=$2; np=lnL=omega=""; next} \
+	/lnL\(ntime:/ {np=$4; gsub("):","",np); lnL=$5} \
+    	/omega \(dN\/dS\)/ {omega=$4} \
+     	($1 ~ /\.\.1/) {omega=$5} \
+     	/^--$/ {if(model!=""){print model":\t"np"\t"lnL"\t"omega; model=""}} \
+     	END{if(model!="")print model":\t"np"\t"lnL"\t"omega}' \
+    	./"$dir"_dir/RESULTS.out | sed ':a;N;$!ba;s/\n/\t/g' >> temporal.1 
+done
+
+paste temporal.0 temporal.1 >> Todos.RESULTS.out

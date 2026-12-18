@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Copy the gene trees whose tips belong only to the
+#           mansoni/indo-haem clade species (sbov shae sint smar sspi
+#           smat srod sman) and contain at least 6 of those species,
+#           for visual inspection / ETE analysis of clade-specific
+#           duplications.
+# Usage   : ./filtra_man_indo_haem_clade.scp TREE_LIST OUTPUT_DIR
+# Inputs  : TREE_LIST  text file, one tree file per line
+#           OUTPUT_DIR directory to recreate and fill with copies
+# Deps    : bash, sed, egrep, wc, awk, grep, cp
+# WARNING : removes and recreates OUTPUT_DIR/.
+# ==========================================================================
+if [[ $# -ne 2 ]]; then
+  echo "Usage: $0 TREE_LIST OUTPUT_DIR" >&2
+  exit 1
+fi
+
+rm -rf "$2"
+mkdir "$2"
+
+while IFS= read -r tre; do
+  [[ -z "$tre" ]] && continue
+  echo "$tre"
+  sed 's/sman/\n&\n/g' "$tre" | sed 's/srod/\n&\n/g' | sed 's/sbov/\n&\n/g' \
+    | sed 's/shae/\n&\n/g' | sed 's/sint/\n&\n/g' | sed 's/smar/\n&\n/g' \
+    | sed 's/sspi/\n&\n/g' | sed 's/smat/\n&\n/g' > tree.tmp
+  egrep -v sman tree.tmp | egrep -v srod | egrep -v sbov | egrep -v shae \
+    | egrep -v sint | egrep -v smar | egrep -v sspi | egrep -v smat > tree.tmp2
+  Nothersp=$(egrep '[a-z]' tree.tmp2 | wc | awk '{print $1}')
+  if [ "$Nothersp" -gt 0 ]; then
+    echo "$tre go for ETE analysis"
+  else
+    echo "$tre only have \"sbov  shae    sint    smar    sspi    smat    srod    sman\""
+    count=0
+    for sp in sbov shae sint smar sspi smat srod sman; do
+      if grep -qw "$sp" "$tre"; then
+        ((count++))
+      fi
+    done
+    echo "hay $count de las especies en el archivo"
+    if [ "$count" -ge 6 ]; then
+      cp "$tre" "./$2"
+    fi
+  fi
+done < "$1"
+rm -f tree.tmp tree.tmp2
+exit 0

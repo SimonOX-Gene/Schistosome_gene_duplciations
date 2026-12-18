@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Run the ETE reconciliation analysis on every gene tree in a
+#           list, against the species tree, and collect duplication
+#           events (appended to dup_*.txt in the working directory).
+# Usage   : ./RunETEscriptPython_v05112025.scp TREE_LIST SPECIES_TREE
+# Inputs  : TREE_LIST     text file, one *.treefile per line (paths are
+#                         taken relative to the parent of the workdir,
+#                         as in the original run: ../"$tree")
+#           SPECIES_TREE cladogram, e.g. ../species_inpar.tre
+#           ETE_PY        optional path to the Python script
+#                         (default: phyl-analysis-ete-iteration_fourgroups_AI3.py
+#                          next to this wrapper)
+# Outputs : <tree>.outete per tree; appends to dup_sman_only.txt,
+#           dup_sman_srod.txt, dup_SchistosomaGenus_set.txt and
+#           dup_SchistosomatidaeFamily_set.txt
+# Deps    : Python 3 with ete3 (activate the conda env first, e.g.
+#           `conda activate ete_analysis_inparalogs`)
+# Notes   : the original logbook wrapper called
+#           phyl-analysis-ete-iteration_fourgroups_AI3.py; the disk copy
+#           of this wrapper still called the older iteration.py.
+# ==========================================================================
+if [[ $# -ne 2 ]]; then
+  echo "Usage: $0 TREE_LIST SPECIES_TREE" >&2
+  exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ETE_PY="${ETE_PY:-${SCRIPT_DIR}/phyl-analysis-ete-iteration_fourgroups_AI3.py}"
+
+# Python script appends to these files: start from a clean slate
+rm -f dup_sman_only.txt dup_sman_srod.txt \
+      dup_SchistosomaGenus_set.txt dup_SchistosomatidaeFamily_set.txt
+
+while IFS= read -r tree; do
+  [[ -z "$tree" ]] && continue
+  echo "$tree"
+  rm -f "${tree}.outete"
+  python3 "$ETE_PY" "../${tree}" "$2" > "${tree}.outete"
+done < "$1"
+exit 0

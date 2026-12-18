@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Select candidate orthologous groups: clusters with exactly
+#           one sequence per species (all species in the analysis).
+# Usage   : ./Identify_Orthologs.scp N_SPECIES
+#           (run inside the NonDuplicated_sman_clusters directory;
+#            e.g. ./Identify_Orthologs.scp 18)
+# Inputs  : cluster FASTAs in the current directory
+# Outputs : candidate_orth.list and Orthologs_dir/ (copies of the
+#           selected cluster files)
+# Deps    : bash, egrep, sed, sort, uniq, wc, awk
+# WARNING : removes and recreates Orthologs_dir/.
+# ==========================================================================
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 N_SPECIES" >&2
+  exit 1
+fi
+
+rm -rf Orthologs_dir
+mkdir Orthologs_dir
+
+# Candidate groups: total sequence count == number of species
+egrep -c ">" -- * | egrep -w "${1}$" | sed 's/:..*//g' > candidate_orth.list
+
+candidate_files=$(cat candidate_orth.list)
+for can in $candidate_files; do
+  echo "$can"
+  species_in_thegroup=$(egrep ">" "$can" | sed 's/>//g' | sed 's/\...*//g' | sort | uniq | wc | awk '{print $1}')
+  echo "the number of species in this file is $species_in_thegroup"
+  if [ "$species_in_thegroup" -eq "$1" ]; then
+    echo "$can is an ortholog"
+    cp "$can" ./Orthologs_dir/
+  else
+    echo "go to the next..."
+  fi
+done
+
+exit 0

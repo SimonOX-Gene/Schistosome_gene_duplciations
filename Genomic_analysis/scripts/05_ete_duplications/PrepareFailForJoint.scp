@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : From a list of recoded sman gene codes, build a table of
+#           homolog cluster -> its sman codes (ancient/nexted
+#           duplication sets), by searching the cluster *.faa files in
+#           the parent directory.
+# Usage   : ./PrepareFailForJoint.scp GENE_LIST
+#           (run inside a subdirectory of the Get_Homologues output;
+#            cluster *.faa files are expected in ../)
+# Inputs  : GENE_LIST  text file, one recoded sman code per line
+# Outputs : ancient_dupl_only.tab (cluster, comma-separated sman codes)
+#           homolog_cluster.tmp / homolog_cluster.tmp2 (intermediates)
+# Deps    : bash, grep, sed, sort, uniq
+# ==========================================================================
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 GENE_LIST" >&2
+  exit 1
+fi
+
+rm -f ancient_dupl_only.tab homolog_cluster.tmp homolog_cluster.tmp2
+
+sman_genes=$(cat "$1")
+for gen in $sman_genes; do
+  echo "$gen"
+  grep -F -w "$gen" ../*faa | sed 's/^...//g' | sed 's/:>..*//g' >> homolog_cluster.tmp
+done
+sort homolog_cluster.tmp | uniq > homolog_cluster.tmp2
+
+homolog_clusters=$(cat homolog_cluster.tmp2)
+for clu in $homolog_clusters; do
+  echo "$clu"
+  sman_genes=$(grep -F sman "../$clu" | sed 's/>//g' | sed ':a;N;$!ba;s/\n/,/g')
+  echo -e "${clu}\t${sman_genes}" >> ancient_dupl_only.tab
+done
+exit 0

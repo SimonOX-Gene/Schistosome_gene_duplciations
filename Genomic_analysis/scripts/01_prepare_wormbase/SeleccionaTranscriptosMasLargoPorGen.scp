@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Select the longest transcript per gene from WormBase ParaSite
+#           CDS_transcripts.fa files.
+# Usage   : ./SeleccionaTranscriptosMasLargoPorGen.scp LIST_OF_FASTA
+# Input   : text file listing one *.CDS_transcripts.fa per line
+# Outputs : <prefix>_unalinea.fas
+#           <prefix>_transcriptos_mas_largos.tab   (header, gene, length)
+#           <prefix>_transcriptos_mas_largos.fas
+# Deps    : bash, sed, egrep, awk, sort, paste, grep
+# ==========================================================================
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 LIST_OF_FASTA" >&2
+  exit 1
+fi
+
+while IFS= read -r fas; do
+  [[ -z "$fas" ]] && continue
+  echo "$fas"
+  prefijo=$(printf '%s' "$fas" | sed 's/\.CDS_transcripts\.fa//g')
+
+  # 1) Put each FASTA record on a single line: >header____SEQUENCE
+  sed 's/>..*/&____/g' "$fas" \
+    | sed ':a;N;$!ba;s/\n//g' \
+    | sed 's/____/\n/g' \
+    | sed 's/>/\n>/g' \
+    | egrep . > "${prefijo}_unalinea.fas"
+
+  # 2) Table with header, gene and transcript length
+  heads="${prefijo}_headers.tmp"
+  length="${prefijo}_length.tmp"
+  longitudes="${prefijo}_longitudes.tmp"
+  egrep ">" "${prefijo}_unalinea.fas" > "$heads"
+  egrep -v ">" "${prefijo}_unalinea.fas" | awk '{print length}' > "$length"
+  paste "$heads" "$length" | sed 's/=/\t/g' > "$longitudes"
+
+  # 3) Longest transcript per gene (sort by gene, then length desc)
+  sort -t$'\t' -k2,2 -k3,3nr "$longitudes" \
+    | awk -F '\t' '!seen[$2]++' > "${prefijo}_transcriptos_mas_largos.tab"
+
+  # 4) Extract the selected transcripts
+  rm -f "${prefijo}_transcriptos_mas_largos.fas"
+  while IFS= read -r transcripto; do
+    [[ -z "$transcripto" ]] && continue
+    echo "$transcripto"
+    grep -w -F -A1 "$transcripto" "${prefijo}_unalinea.fas" >> "${prefijo}_transcriptos_mas_largos.fas"
+    echo ..........................................
+  done < <(awk '{print $1}' "${prefijo}_transcriptos_mas_largos.tab")
+
+  rm -f "$heads" "$length" "$longitudes"
+done < "$1"

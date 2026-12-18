@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Copy the gene trees whose tips are only sman/srod into an
+#           output directory (these need special handling downstream:
+#           no proper outgroup for ETE reconciliation).
+# Usage   : ./filtra_sman_srod.scp TREE_LIST OUTPUT_DIR
+# Inputs  : TREE_LIST  text file, one tree file per line
+#           OUTPUT_DIR directory to create and fill with copies
+# Deps    : bash, sed, egrep, wc, awk, cp
+# ==========================================================================
+if [[ $# -ne 2 ]]; then
+  echo "Usage: $0 TREE_LIST OUTPUT_DIR" >&2
+  exit 1
+fi
+
+mkdir -p "$2"
+
+while IFS= read -r tre; do
+  [[ -z "$tre" ]] && continue
+  echo "$tre"
+  Nothersp=$(sed 's/sman/\n&\n/g' "$tre" | sed 's/srod/\n&\n/g' | egrep -v sman | egrep -v srod | egrep '[a-z]' | wc | awk '{print $1}')
+  if [ "$Nothersp" -gt 0 ]; then
+    echo "$tre go to ete folder"
+  else
+    echo "$tre only have sman and srod"
+    cp "$tre" "./$2"
+  fi
+done < "$1"
+exit 0

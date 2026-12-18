@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Extract gene summaries from WormBase ParaSite-style GFF3
+#           annotations (gene ID, number of mRNAs, locus coords, strand,
+#           descriptions).
+# Usage   : ./SacaGeneAnnotation.scp LIST_OF_GFF3
+# Input   : text file listing one *.annotations.gff3 per line
+# Output  : <name>.annotation.table per GFF3 file
+# Deps    : bash, awk, sed
+# ==========================================================================
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 LIST_OF_GFF3" >&2
+  exit 1
+fi
+
+while IFS= read -r FILE; do
+  [[ -z "$FILE" ]] && continue
+  echo "$FILE"
+  newname=$(printf '%s' "$FILE" | sed 's/\.annotations\.gff3//g')
+
+  awk -F '\t' '
+  BEGIN {
+      OFS="\t";
+      print "GeneID", "Num_mRNAs", "SeqID", "Start", "End", "Strand", "Descriptions"
+  }
+
+  !/^#/ && $3 == "mRNA" {
+      gene="";
+      info="";
+      n = split($9, a, ";");
+      for (i = 1; i <= n; i++) {
+          if (a[i] ~ /^Parent=/) {
+              split(a[i], b, "=");
+              gene = b[2];
+          } else if (a[i] ~ /^info=/) {
+              split(a[i], b, "=");
+              info = b[2];
+              gsub("%0A", " ", info);
+              gsub("%2C", ",", info);
+          }
+      }
+      if (gene != "") {
+          count[gene]++;
+          if (!(gene in seq)) {
+              seq[gene] = $1;
+              start[gene] = $4;
+              end[gene] = $5;
+              strand[gene] = $7;
+          } else {
+              if ($4 < start[gene]) start[gene] = $4;
+              if ($5 > end[gene]) end[gene] = $5;
+          }
+          if (info != "") {
+              if (descs[gene] == "") descs[gene] = info;
+              else descs[gene] = descs[gene] "; " info;
+          }
+      }
+  }
+
+  END {
+      for (g in count)
+          print g, count[g], seq[g], start[g], end[g], strand[g], descs[g];
+  }
+  ' "$FILE" > "${newname}.annotation.table"
+done < "$1"

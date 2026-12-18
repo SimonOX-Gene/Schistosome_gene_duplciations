@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Extract GFF3 annotation lines for a list of gene IDs.
+# Usage   : ./SacaAnnotGFF3.scp GENE_LIST INPUT_GFF3 OUTPUT_GFF3
+# Inputs  : GENE_LIST   text file, one gene ID (e.g. Smp_123456) per line
+#           INPUT_GFF3  WormBase ParaSite annotation GFF3
+# Outputs : OUTPUT_GFF3 with the matching annotation lines
+# Deps    : bash, grep
+# ==========================================================================
+if [ "$#" -ne 3 ]; then
+    echo "Usage: $0 gene_list.txt input.gff3 output.gff3"
+    exit 1
+fi
+
+GENE_LIST="$1"
+GFF="$2"
+OUTPUT="$3"
+
+# Empty the output file
+> "$OUTPUT"
+
+# For each gene ID in the list, extract matching lines
+while read -r gene; do
+    # Skip empty lines
+    [ -z "$gene" ] && continue
+
+    echo "Extracting annotations for $gene..."
+
+    # Match lines that contain 'gene:Smp_xxxxx' or 'Parent=gene:Smp_xxxxx'
+    grep -E "ID=gene:${gene}\b|Parent=gene:${gene}\b|${gene}" "$GFF" >> "$OUTPUT"
+
+done < "$GENE_LIST"
+
+echo "Extraction complete. Results written to $OUTPUT"

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Trim each alignment (*.???aln) with trimAl (-gt 0.5 -st 0.001);
+#           untrimmed originals are kept in Original-noTrimmed-alignments/.
+# Usage   : ./trimal.scp [WORKDIR]
+# Input   : *.???aln alignment files in WORKDIR (default: current dir)
+# Output  : trimmed alignments under the original names, in place
+# Deps    : trimal
+# ==========================================================================
+WORKDIR="${1:-.}"
+cd "$WORKDIR" || exit 1
+mkdir -p Original-noTrimmed-alignments
+echo "Trimming with trimal software"
+shopt -s nullglob
+for al in *.???aln; do
+  trimal -in "$al" -out "${al}_t" -gt 0.5 -st 0.001
+  mv "$al" ./Original-noTrimmed-alignments/
+  mv "${al}_t" "$al"
+done
+exit 0

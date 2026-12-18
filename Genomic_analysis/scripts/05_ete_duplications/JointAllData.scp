@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Join homolog-cluster codes, recoded sman codes, original
+#           Smp gene IDs and GFF3 annotations into a single table.
+# Usage   : ./JointAllData.scp ANNOTATIONS MAP GROUPS OUTPUT
+# Inputs  : ANNOTATIONS  annotation table (tab-separated; SacaGeneAnnotation
+#                        output, gene IDs in column 1)
+#           MAP          sman.match_table (recoded code -> original gene ID)
+#           GROUPS       groups table (space-separated: cluster, gene codes)
+#           OUTPUT       joined table to write (cluster #### code ### annot.)
+# Outputs : OUTPUT and TablaImp.tab (cluster, recoded code, Smp ID)
+# Deps    : bash, awk, grep, egrep, sed
+# ==========================================================================
+if [[ $# -ne 4 ]]; then
+  echo "Usage: $0 ANNOTATIONS MAP GROUPS OUTPUT" >&2
+  exit 1
+fi
+
+rm -f "$4" TablaImp.tab
+
+awk '{print $1}' "$3" > cluster_of_homologs.lis
+
+cluster_of_homologs=$(cat cluster_of_homologs.lis)
+for clu in $cluster_of_homologs; do
+  echo "$clu"
+  genesMYCODES=$(grep -E "\\b$clu\\b" "$3" | awk '{print $2}' | sed 's/,/ /g')
+  for genMYC in $genesMYCODES; do
+    echo "$genMYC ...."
+    genSMP=$(egrep -w "$genMYC" "$2" | sed 's/^..*=//g')
+    anot=$(egrep -w "ID=gene:${genSMP}" "$1" | egrep 'gene...*ID=gene' | sed 's/^...*ID=gene://g')
+    echo "$clu #### $genMYC ### $anot" >> "$4"
+    echo "$clu $genMYC $genSMP" >> TablaImp.tab
+  done
+done
+exit 0

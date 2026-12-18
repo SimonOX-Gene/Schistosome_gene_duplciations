@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Concatenate trimmed per-gene alignments (*.clualn) into one
+#           supermatrix (concatenados.fas), one block per species.
+# Usage   : ./Concatenador.scp [WORKDIR]
+# Input   : *.clualn files in WORKDIR (default: current directory, the
+#           Orthologs_dir), all with the same species codes in headers
+# Output  : concatenados.fas
+# Deps    : bash, sed, egrep
+# Notes   : self-contained version of the original pipeline (the disk
+#           copy called the external `fasta2fastaline` command; the
+#           logbook used the sed one-line FASTA pipe reproduced here).
+# ==========================================================================
+WORKDIR="${1:-.}"
+cd "$WORKDIR" || exit 1
+
+fasta2oneline() {
+  # FASTA -> one line per record (header on its own line)
+  sed 's/>..*/&____/g' "$1" | sed ':a;N;$!ba;s/\n//g' | sed 's/____/\n/g' | sed 's/>/\n>/g' | egrep .
+}
+
+ls -- *.clualn | sed 's/\.clualn//g' > archivos.lis
+first=$(head -1 archivos.lis)
+egrep ">" "${first}.clualn" | sed 's/>//g' | sed 's/\...*//g' > organismos.lis
+
+for Orga in $(cat organismos.lis); do
+  echo "${Orga}.................."
+  echo ">${Orga}" > "${Orga}.tmpx"
+done
+
+for outfile in $(cat archivos.lis); do
+  echo "................................................${outfile}"
+  fasta2oneline "${outfile}.clualn" > temp
+  for orga in $(cat organismos.lis); do
+    echo "${orga}.................."
+    egrep -A1 -w "$orga" temp | egrep -v ">" >> "${orga}.tmpx"
+  done
+done
+
+cat -- *.tmpx > concatenados.fas
+exit 0

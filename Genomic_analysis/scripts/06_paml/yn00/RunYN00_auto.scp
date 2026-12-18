@@ -1,0 +1,82 @@
+#!/bin/bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Run YN00 (PAML) pairwise dN/dS estimation between S. mansoni
+#           inparalog pairs of each homolog cluster.
+# Usage   : ./RunYN00_auto.scp TABLE_LIST
+# Inputs  : TABLE_LIST  text file listing table files; each table row is
+#                       cluster<TAB>sman genes separated by commas
+#           sman.sec    all S. mansoni CDS sequences (in the working folder)
+#           yn00.ctl    control file (this folder; copied-in template below)
+# Outputs : <table>.output (Cluster GenA GenB S N t kappa omega dN dNSE dS dSSE)
+#           and per-cluster *_dir runs (dup.sec/dup.aa/dup.aln/dup.phy/dup.yn.out)
+# Deps    : PAML yn00, EMBOSS (transeq, tranalign, seqret), clustalo, GNU parallel
+# ==========================================================================
+
+#Run yn00 from paml to estimate dN/dS among pairwise estimations
+#1 ($1) file containing the names of the table files (each file contains cluster of homologs in the first column, and sman files in the second (separated by a comma))
+#
+
+
+#yn00.ctl control file:
+: <<'END'
+      seqfile = dup.phy *examples/abglobin.nuc * sequence data file name
+      outfile = yn           * main result file
+      verbose = 0  * 1: detailed output (list sequences), 0: concise output
+
+        icode = 0  * 0:universal code; 1:mammalian mt; 2-10:see below
+
+    weighting = 1  * weighting pathways between codons (0/1)?
+   commonf3x4 = 0  * use one set of codon freqs for all pairs (0/1)? 
+*       ndata = 1
+END
+
+table_files=$(cat "$1")
+for table in $table_files
+do
+	echo $table
+	echo "Cluster	GenA	GenB	S	N	t	kappa	omega	dN	dNSE	dS	dSSE" > "$table".output
+	rm -rf "$table"_dir
+	mkdir "$table"_dir	
+	cd "$table"_dir
+		#extract clusters	
+		hom_clusters_list=$(awk '{print $1}' ../"$table" | sort | uniq)
+		for hclu in $hom_clusters_list
+		do
+			echo $hclu
+			mkdir "$hclu"_dir
+			egrep -w "$hclu" ../"$table" | awk '{print $2}' > smangenes.list
+
+			cd "$hclu"_dir
+#: <<'END2'
+				grep --no-group-separator -A1 -F -w -f ../smangenes.list ../../sman.sec > dup.sec
+				#delete stop codons
+				sed 's/TAA$//g' dup.sec | sed 's/TAG$//g' | sed 's/TGA$//g' | sed 's/sman/sma/g'  > tmp.2
+				cp tmp.2 dup.sec
+				transeq dup.sec dup.aa
+				sed -i 's/_1$//g' dup.aa
+				clustalo --threads=1 -i dup.aa --output-order=input-order -o dup.aln --force --outfmt=clustal 
+				tranalign -table 0 dup.sec dup.aln dup.tran
+				seqret dup.tran -osformat phylip3 dup.phy
+		        	cp ../../yn00.ctl .                		
+				echo "YN00 RUNNING ON $hclu"
+		        	yn00 
+
+#END2
+	       			# Parse output
+				egrep vs dup.yn.out | sed 's/vs. /\n/g' | sed 's/[)(]//g' | sed 's/\t / /g'| sed 's/ \t/ /g' | sed 's/ /   /g' | sort | uniq -w 3 > tmp.3				
+				egrep "\+\-" dup.yn.out | egrep -v kappa > tmp.4
+				numeros=$(cat tmp.3)
+				for num in $numeros
+				do
+					echo $num ...
+					cod=$(egrep -w $num tmp.3 | awk '{print $2}')
+					echo ... $cod
+					sed -i "s/[[:space:]]$num[[:space:]]/\\t$cod\\t/g" tmp.4 
+				done							       		
+				sed 's/\t\t/\t/g' tmp.4 | sed 's/+- / /g' | sed "s/^/$hclu/g" >> ../../"$table".output	
+		       cd ..
+		done
+	cd ..
+done
+exit

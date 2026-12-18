@@ -1,0 +1,54 @@
+#!/bin/bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Prepare one homolog cluster for CODEML (recover CDS by gene,
+#           trim stops, codon-align with transeq/clustalo/tranalign,
+#           write PHYLIP sequences + recoded tree) and run codeml once.
+# Usage   : ./PARCODEML_vOxford112025.scp HG_NAME HG_DATA_DIR
+# Inputs  : HG_NAME     homolog cluster name (e.g. 115656_sman.2950.faa)
+#           HG_DATA_DIR directory with <HG>.clualn.treefile and all.sec
+#           codeml.ctl  control file in the folder two levels above the
+#                       per-cluster dir (see RunCODEML_auto.scp layout)
+# Outputs : <HG>_dir/ with SEQUENCES.phy, stewart.trees and RESULTS.out
+# Deps    : PAML codeml, EMBOSS (transeq, tranalign, seqret), clustalo
+# Notes   : species codes are shortened to 2 letters for PHYLIP/codeml
+#           (csin->cs, sman->sm, etc.); stop codons are removed first.
+# ==========================================================================
+
+#1 name of homologous gropus
+#2 location of tree files and all.sec (all coding sequences together concatenated (path)
+
+#For calling codeml from paml to estimate dN/dS, site models, parallel
+
+hclu=$(echo "$1")
+echo $hclu
+#generate a direcotry for each homologous group
+rm -rf "$hclu"_dir
+mkdir "$hclu"_dir
+cd "$hclu"_dir
+	#copy the treefiles to the folder of analysis
+	cp "$2"/"$hclu".clualn.treefile .
+	#recover CDS for the genes in the tree
+	sed 's/[)(,:]/\n/g' "$hclu".clualn.treefile | egrep [a-z] > genes.list
+	grep -A1 -w -f genes.list "$2"/all.sec | egrep -v "\-\-" > tmp.1
+	
+	#reformat codes (only 2 letter for codeml and paml (problem with phylip sequence format)
+	sed -e 's/csin/cs/g' -e 's/egra/eg/g' -e 's/emul/em/g' -e 's/fhep/fh/g' -e 's/hame/ha/g' -e 's/hmic/hm/g' -e 's/sbov/sb/g' -e 's/shae/sh/g' -e 's/sint/si/g' -e 's/sjap/sj/g' -e 's/sman/sm/g' -e 's/smar/sr/g' -e 's/smat/st/g' -e 's/smed/se/g' -e 's/srod/so/g' -e 's/sspi/ss/g' -e 's/stur/st/g' -e 's/treg/tr/g' tmp.1 > "$hclu".nt			
+	sed -e 's/csin/cs/g' -e 's/egra/eg/g' -e 's/emul/em/g' -e 's/fhep/fh/g' -e 's/hame/ha/g' -e 's/hmic/hm/g' -e 's/sbov/sb/g' -e 's/shae/sh/g' -e 's/sint/si/g' -e 's/sjap/sj/g' -e 's/sman/sm/g' -e 's/smar/sr/g' -e 's/smat/st/g' -e 's/smed/se/g' -e 's/srod/so/g' -e 's/sspi/ss/g' -e 's/stur/st/g' -e 's/treg/tr/g' "$hclu".clualn.treefile > "$hclu".tre
+				
+	#delete stop codons
+	sed 's/TAA$//g' "$hclu".nt | sed 's/TAG$//g' | sed 's/TGA$//g' | sed 's/sman/sma/g'  > tmp.2
+	cp tmp.2 "$hclu".nt
+	transeq "$hclu".nt "$hclu".aa
+	sed -i 's/_1$//g' "$hclu".aa
+	clustalo --threads=1 -i "$hclu".aa --output-order=input-order -o "$hclu".aln --force --outfmt=clustal 
+	tranalign -table 0 "$hclu".nt "$hclu".aln "$hclu".tran
+	seqret "$hclu".tran -osformat phylip3 "$hclu".phy
+	
+	cp "$hclu".phy SEQUENCES.phy
+	cp "$hclu".tre stewart.trees 
+		        	
+	cp ../../codeml.ctl .                		
+	echo "CODEML RUNNING ON $hclu"
+	codeml
+cd ..	

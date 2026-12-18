@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Rename FASTA headers to short species codes (e.g. sman.1,
+#           sman.2, ...) with PROCESADOR.pl and keep a match table
+#           (new code -> original header) per species.
+# Usage   : ./AnotadorProcesador.scp LIST_OF_FASTA [CODE]
+# Inputs  : LIST_OF_FASTA  text file, one FASTA per line
+#           CODE           optional short code applied to every file;
+#                          if omitted, it is asked interactively per file
+#           PROCESADOR_PL  optional path to PROCESADOR.pl
+#                          (default: PROCESADOR.pl next to this script)
+# Outputs : <CODE>.sec           recoded FASTA
+#           <CODE>.match_table   new code / original header
+# Deps    : bash, perl, egrep, sed, paste   (see PROCESADOR.pl)
+# ==========================================================================
+if [[ $# -lt 1 ]]; then
+  echo "Usage: $0 LIST_OF_FASTA [CODE]" >&2
+  exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROCESADOR_PL="${PROCESADOR_PL:-${SCRIPT_DIR}/PROCESADOR.pl}"
+
+while IFS= read -r fas; do
+  [[ -z "$fas" ]] && continue
+  echo "$fas"
+  if [[ $# -ge 2 ]]; then
+    codigo="$2"
+  else
+    echo "Cual es el codigo?"
+    read -r codigo
+  fi
+
+  perl "$PROCESADOR_PL" "$fas" "$codigo" > "${codigo}.sec"
+
+  egrep ">" "${codigo}.sec" | sed 's/>//g' > temporal1
+  egrep ">" "$fas" | sed 's/>//g' | sed 's/ /_/g' > temporal2
+  paste temporal1 temporal2 > "${codigo}.match_table"
+done < "$1"
+
+rm -f temporal1 temporal2

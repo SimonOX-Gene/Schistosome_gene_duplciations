@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Infer a maximum-likelihood gene tree per alignment with
+#           IQ-TREE 2 (model TEST, 1000 ultrafast bootstraps).
+# Usage   : ./iqtree_parallel.scp ALIGNMENT_LIST
+# Input   : text file listing one alignment per line (e.g. from
+#           `ls *.???aln > alignment.list`)
+# Outputs : IQ-TREE outputs per alignment (*.treefile etc.) in place
+# Deps    : GNU parallel, iqtree2-omp (IQ-TREE 2)
+# ==========================================================================
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 ALIGNMENT_LIST" >&2
+  exit 1
+fi
+cat "$1" | parallel "iqtree2-omp -s {} -bb 1000 -nt 1 -m TEST"
+exit 0

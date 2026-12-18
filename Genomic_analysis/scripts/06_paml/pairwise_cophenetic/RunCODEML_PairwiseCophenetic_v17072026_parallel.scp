@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# ==========================================================================
+# Author  : Andrés Iriarte / Laboratorio de Biología Computacional
+# Purpose : Re-run CODEML on each prepared homolog cluster with the
+#           on-tree control file (codeml.ctl_ontree: model=1, NSsites=0)
+#           and compute pairwise cophenetic dN/dS with
+#           CalculatePairwiseW_fromtree_v3.R.
+# Usage   : ./RunCODEML_PairwiseCophenetic_v17072026_parallel.scp HG_LIST [JOBS]
+# Inputs  : HG_LIST          text file, one homolog cluster per line;
+#                            expects prepared <HG_LIST>_dir/<HG>_dir/
+#                            folders (SEQUENCES.phy + stewart.trees, built
+#                            by the PARCODEML preparation step)
+#           codeml.ctl_ontree and CalculatePairwiseW_fromtree_v3.R in the
+#           working folder (two levels above each <HG>_dir)
+# Outputs : per cluster: RESULTS.out and Cophenetic_dNdS_* files
+# Deps    : PAML codeml, GNU parallel, R with ape
+# ==========================================================================
+
+FILE=$1
+JOBS="${2:-24}"
+
+run_hg() {
+    local HG=$1
+    echo "$HG"
+    (
+        cd "${FILE}_dir/${HG}_dir" || exit 1
+        cp ../../codeml.ctl_ontree codeml.ctl
+        codeml
+        ../../CalculatePairwiseW_fromtree_v3.R RESULTS.out Cophenetic_dNdS 0.01
+    )
+}
+
+export -f run_hg
+export FILE
+
+parallel -j "$JOBS" run_hg :::: "$FILE"
+
+exit
